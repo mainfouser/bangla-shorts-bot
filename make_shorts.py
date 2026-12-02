@@ -65,16 +65,10 @@ def find_font(paths: List[str], size: int) -> ImageFont.FreeTypeFont:
 
 
 def get_google_sheet():
-    creds_json = (
-        os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON", "").strip()
-        or os.environ.get("GOOGLE_CREDENTIALS", "").strip()
-    )
-    sheet_id = (
-        os.environ.get("SPREADSHEET_ID", "").strip()
-        or os.environ.get("SHEET_ID", "").strip()
-    )
+    creds_json = os.environ.get("GOOGLE_CREDENTIALS", "").strip()
+    sheet_id = os.environ.get("SHEET_ID", "").strip()
     if not creds_json or not sheet_id:
-        raise RuntimeError("GOOGLE_SERVICE_ACCOUNT_JSON বা SPREADSHEET_ID সেট করা নেই।")
+        raise RuntimeError("GOOGLE_CREDENTIALS বা SHEET_ID সেট করা নেই।")
 
     creds_dict = json.loads(creds_json)
     scopes = [
