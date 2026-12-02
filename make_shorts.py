@@ -65,10 +65,10 @@ def find_font(paths: List[str], size: int) -> ImageFont.FreeTypeFont:
 
 
 def get_google_sheet():
-    creds_json = os.environ.get("GOOGLE_CREDENTIALS", "").strip()
-    sheet_id = os.environ.get("SHEET_ID", "").strip()
+    creds_json = os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON", "").strip()
+    sheet_id = os.environ.get("SPREADSHEET_ID", "").strip()
     if not creds_json or not sheet_id:
-        raise RuntimeError("GOOGLE_CREDENTIALS বা SHEET_ID সেট করা নেই।")
+        raise RuntimeError("GOOGLE_SERVICE_ACCOUNT_JSON বা SPREADSHEET_ID সেট করা নেই।")
 
     creds_dict = json.loads(creds_json)
     scopes = [
@@ -108,39 +108,45 @@ def _spell_domain_for_tts(domain_str: str) -> str:
     return " ডট ".join(spoken_parts)
 
 
-def clean_voiceover_script(text: str) -> str:
+def clean_voiceover_script(text: str, strip_site_mentions: bool = False) -> str:
     text = str(text or "").strip()
-    text = re.sub(
-        r"হোম\s*বিডি\s*ইনফো\s*ডট\s*কম\s*\(?homebdinfo\.com\)?",
-        "হোম বিডি ইনফো ডট কম",
-        text,
-        flags=re.IGNORECASE,
-    )
-    text = re.sub(
-        r"homebdinfo\.com\s*\(?হোম\s*বিডি\s*ইনফো\s*ডট\s*কম\)?",
-        "হোম বিডি ইনফো ডট কম",
-        text,
-        flags=re.IGNORECASE,
-    )
-    text = re.sub(r"https?://(?:www\.)?homebdinfo\.com\S*", "হোম বিডি ইনফো ডট কম", text, flags=re.IGNORECASE)
-    text = re.sub(r"(?:www\.)?homebdinfo\.com", "হোম বিডি ইনফো ডট কম", text, flags=re.IGNORECASE)
 
-    def _replace_url(match):
-        raw_u = match.group(0)
-        cleaned_u = re.sub(r"^https?://", "", raw_u, flags=re.IGNORECASE)
-        host_and_path = cleaned_u.split("/", 1)
-        host_spoken = _spell_domain_for_tts(host_and_path[0])
-        if len(host_and_path) > 1 and host_and_path[1].strip():
-            return f"{host_spoken} পোর্টাল"
-        return host_spoken
+    if strip_site_mentions:
+        text = re.sub(r"https?://\S+", "", text, flags=re.IGNORECASE)
+        text = re.sub(r"(?:www\.)?[a-z0-9\-]+\.(?:com|org|net|gov|bd|io|info)\S*", "", text, flags=re.IGNORECASE)
+        text = re.sub(r"হোম\s*বিডি\s*ইনফো\s*(ডট\s*কম)?", "", text, flags=re.IGNORECASE)
+    else:
+        text = re.sub(
+            r"হোম\s*বিডি\s*ইনফো\s*ডট\s*কম\s*\(?homebdinfo\.com\)?",
+            "হোম বিডি ইনফো ডট কম",
+            text,
+            flags=re.IGNORECASE,
+        )
+        text = re.sub(
+            r"homebdinfo\.com\s*\(?হোম\s*বিডি\s*ইনফো\s*ডট\s*কম\)?",
+            "হোম বিডি ইনফো ডট কম",
+            text,
+            flags=re.IGNORECASE,
+        )
+        text = re.sub(r"https?://(?:www\.)?homebdinfo\.com\S*", "হোম বিডি ইনফো ডট কম", text, flags=re.IGNORECASE)
+        text = re.sub(r"(?:www\.)?homebdinfo\.com", "হোম বিডি ইনফো ডট কম", text, flags=re.IGNORECASE)
 
-    text = re.sub(r"https?://[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=]+", _replace_url, text)
-    text = re.sub(
-        r"\b(?:[a-z0-9-]+\.)+(?:gov\.bd|com\.bd|org\.bd|edu\.bd|bd|com|org|net|info)\b",
-        lambda m: _spell_domain_for_tts(m.group(0)),
-        text,
-        flags=re.IGNORECASE,
-    )
+        def _replace_url(match):
+            raw_u = match.group(0)
+            cleaned_u = re.sub(r"^https?://", "", raw_u, flags=re.IGNORECASE)
+            host_and_path = cleaned_u.split("/", 1)
+            host_spoken = _spell_domain_for_tts(host_and_path[0])
+            if len(host_and_path) > 1 and host_and_path[1].strip():
+                return f"{host_spoken} পোর্টাল"
+            return host_spoken
+
+        text = re.sub(r"https?://[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=]+", _replace_url, text)
+        text = re.sub(
+            r"\b(?:[a-z0-9-]+\.)+(?:gov\.bd|com\.bd|org\.bd|edu\.bd|bd|com|org|net|info)\b",
+            lambda m: _spell_domain_for_tts(m.group(0)),
+            text,
+            flags=re.IGNORECASE,
+        )
 
     text = re.sub(r"\s*[—–-]\s*", ", ", text)
     text = re.sub(r"\s*:\s*", ": ", text)
@@ -240,8 +246,8 @@ def split_kinetic_chunks(sentence: str, max_chars: int = 38) -> List[str]:
     return chunks
 
 
-def generate_natural_voiceover(script: str, work_dir: str) -> Tuple[str, List[Dict]]:
-    cleaned = clean_voiceover_script(script)
+def generate_natural_voiceover(script: str, work_dir: str, strip_site_mentions: bool = False) -> Tuple[str, List[Dict]]:
+    cleaned = clean_voiceover_script(script, strip_site_mentions=strip_site_mentions)
     clauses = split_clauses_for_tts(cleaned)
 
     segment_files = []
@@ -934,6 +940,29 @@ def create_dynamic_topic_graphic_clip(
         return None
 
 
+def create_clean_default_background(out_png: str):
+    top_rgb = (7, 20, 34)
+    bot_rgb = (12, 36, 56)
+    bg = Image.new("RGBA", (VIDEO_WIDTH, VIDEO_HEIGHT), (*top_rgb, 255))
+    draw = ImageDraw.Draw(bg)
+
+    for y in range(0, VIDEO_HEIGHT, 4):
+        p = y / VIDEO_HEIGHT
+        r = int(top_rgb[0] + (bot_rgb[0] - top_rgb[0]) * p)
+        g = int(top_rgb[1] + (bot_rgb[1] - top_rgb[1]) * p)
+        b = int(top_rgb[2] + (bot_rgb[2] - top_rgb[2]) * p)
+        draw.rectangle([0, y, VIDEO_WIDTH, y + 4], fill=(r, g, b, 255))
+
+    for gx in range(0, VIDEO_WIDTH, 96):
+        draw.line([(gx, 0), (gx, VIDEO_HEIGHT)], fill=(255, 255, 255, 8), width=1)
+    for gy in range(0, VIDEO_HEIGHT, 96):
+        draw.line([(0, gy), (VIDEO_WIDTH, gy)], fill=(255, 255, 255, 8), width=1)
+
+    bg.convert("RGB").save(out_png, "PNG")
+    del bg, draw
+    gc.collect()
+
+
 def capture_site_and_extract_images(post_url: str, out_png: str, work_dir: str) -> Tuple[int, List[str], List[str]]:
     target_url = post_url if post_url.startswith("http") else "https://homebdinfo.com"
     image_urls = []
@@ -1414,16 +1443,18 @@ def upload_to_github_release(video_path: str, thumb_path: str, row_num: int, tit
     return release_id, download_url
 
 
-def send_telegram_for_approval(video_path: str, thumb_path: str, row_num: int, title: str, post_url: str) -> Tuple[str, str]:
+def send_telegram_for_approval(video_path: str, thumb_path: str, row_num: int, title: str, post_url: str, is_no_post_topic: bool = False) -> Tuple[str, str]:
     bot_token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
     if not bot_token or not chat_id:
         raise RuntimeError("TELEGRAM_BOT_TOKEN বা TELEGRAM_CHAT_ID পাওয়া যায়নি।")
 
+    post_link_line = f"🔗 পোস্ট: {post_url}\n" if not is_no_post_topic else "🏠 সোর্স: Homepage (ভিডিওতে কোনো লিংক/পোস্ট নেই)\n"
+
     caption = (
         f"🎬 নতুন Bangla Shorts প্রস্তুত!\n\n"
         f"📌 শিরোনাম: {title}\n"
-        f"🔗 পোস্ট: {post_url}\n"
+        f"{post_link_line}"
         f"📊 Sheet Row: {row_num}\n\n"
         f"💡 Approve দিলে ইনস্ট্যান্ট পোস্ট হবে, Schedule-এ সময় দিন, অথবা প্রয়োজন অনুযায়ী Regenerate বা Reject চাপুন।"
     )
@@ -1498,6 +1529,11 @@ def main():
     sheet.update_cell(target_row, col_map["Video Status"], "GENERATING")
 
     try:
+        post_id = (
+            row_data[col_map["Post ID"] - 1].strip()
+            if "Post ID" in col_map and len(row_data) >= col_map["Post ID"]
+            else ""
+        )
         yt_title = row_data[col_map["Shorts Title (YT)"] - 1].strip()
         script = row_data[col_map["Bangla Voiceover Script"] - 1].strip()
         keywords = row_data[col_map["Image Search Keywords (English)"] - 1].strip()
@@ -1509,21 +1545,29 @@ def main():
         if not script:
             raise ValueError("Bangla Voiceover Script খালি রয়েছে।")
 
+        is_no_post_topic = post_id.startswith("TG_HOME_")
+
         with tempfile.TemporaryDirectory() as work_dir:
             screenshot_png = os.path.join(work_dir, "site_mobile.png")
             thumb_jpg = os.path.join(work_dir, f"thumb_row_{target_row}.jpg")
             final_mp4 = os.path.join(work_dir, f"bangla_short_row_{target_row}.mp4")
 
-            print("1. Capturing ad-free site screenshot & extracting article graphics...")
-            sc_height, article_clips, article_headings = capture_site_and_extract_images(post_url, screenshot_png, work_dir)
+            print("1. Preparing visual background & article graphics...")
+            if is_no_post_topic:
+                create_clean_default_background(screenshot_png)
+                sc_height = VIDEO_HEIGHT
+                article_clips = []
+                article_headings = []
+            else:
+                sc_height, article_clips, article_headings = capture_site_and_extract_images(post_url, screenshot_png, work_dir)
 
             print("2. Generating TV-presenter style male voiceover...")
-            voice_wav, kinetic_segments = generate_natural_voiceover(script, work_dir)
+            voice_wav, kinetic_segments = generate_natural_voiceover(script, work_dir, strip_site_mentions=is_no_post_topic)
 
             print("3. Preparing universal topic-relevant visual clips...")
             visual_clips = list(article_clips)
             if len(visual_clips) < 2:
-                bullets = article_headings if len(article_headings) >= 2 else split_clauses_for_tts(clean_voiceover_script(script))[1:4]
+                bullets = article_headings if len(article_headings) >= 2 else split_clauses_for_tts(clean_voiceover_script(script, strip_site_mentions=is_no_post_topic))[1:4]
                 bullet_texts = [b["text"] if isinstance(b, dict) else str(b) for b in bullets]
                 info_card_clip = create_dynamic_topic_graphic_clip(yt_title, bullet_texts, work_dir, len(visual_clips))
                 if info_card_clip:
@@ -1554,7 +1598,9 @@ def main():
             rel_id, rel_url = upload_to_github_release(final_mp4, thumb_jpg, target_row, yt_title)
 
             print("7. Sending to Telegram for approval...")
-            tg_file_id, tg_msg_id = send_telegram_for_approval(final_mp4, thumb_jpg, target_row, yt_title, post_url)
+            tg_file_id, tg_msg_id = send_telegram_for_approval(
+                final_mp4, thumb_jpg, target_row, yt_title, post_url, is_no_post_topic=is_no_post_topic
+            )
 
             sheet.update_cell(target_row, col_map["Drive File ID"], rel_id)
             sheet.update_cell(target_row, col_map["Drive File URL"], rel_url)
