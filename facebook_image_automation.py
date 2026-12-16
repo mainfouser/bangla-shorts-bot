@@ -149,7 +149,13 @@ def article_text(url):
         print("Article fetch warning:",e); return ""
 
 def font(size,bold=False):
-    paths=(["/usr/share/fonts/truetype/noto/NotoSansBengali-Bold.ttf","/usr/share/fonts/truetype/noto/NotoSansBengali-SemiBold.ttf"] if bold else ["/usr/share/fonts/truetype/noto/NotoSansBengali-Regular.ttf","/usr/share/fonts/truetype/noto/NotoSansBengali-Bold.ttf"])
+    paths=(["/usr/share/fonts/truetype/noto/NotoSansBengali-Bold.ttf","/usr/share/fonts/truetype/noto/NotoSansBengali-SemiBold.ttf"] if bold else ["/usr/share/fonts/truetype/noto/NotoSansBengali-Regular.ttf"])
+    for p in paths:
+        if os.path.exists(p): return ImageFont.truetype(p,size)
+    return ImageFont.load_default()
+
+def latin_font(size,bold=False):
+    paths=(["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf","/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf"] if bold else ["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf","/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf"])
     for p in paths:
         if os.path.exists(p): return ImageFont.truetype(p,size)
     return ImageFont.load_default()
@@ -175,13 +181,13 @@ def _wrap_bn(draw,text,f,max_width):
     return lines
 
 def render(card,number,logo_path="logo.png"):
-    """Render a polished Bengali infographic using vector decoration, not glyph icons."""
+    """Modern Home BD Info portrait infographic; content panels size to the actual text."""
     W,H=1080,1350
     palettes=[
-        ((7,35,51),(10,91,75),(244,184,48)),
-        ((17,37,63),(72,43,54),(242,177,63)),
-        ((8,53,61),(52,82,45),(238,190,70)),
-        ((31,35,65),(68,43,91),(240,184,75))
+        ((8,31,49),(9,76,68),(244,184,48)),
+        ((17,35,62),(49,48,75),(244,181,62)),
+        ((8,49,58),(40,76,54),(239,190,73)),
+        ((29,35,63),(66,42,76),(241,183,70))
     ]
     top,bottom,accent=palettes[(int(number)-1)%len(palettes)]
     im=Image.new("RGB",(W,H),top); px=im.load()
@@ -191,67 +197,75 @@ def render(card,number,logo_path="logo.png"):
         for x in range(W): px[x,y]=col
     d=ImageDraw.Draw(im)
 
-    # Quiet geometric background details.
-    d.ellipse((820,-170,1190,200),outline=tuple(min(255,c+18) for c in accent),width=5)
-    d.ellipse((-170,1000,180,1330),outline=(42,112,98),width=5)
-    d.rounded_rectangle((42,42,1038,1308),radius=46,outline=accent,width=4)
+    # Minimal editorial background; no oversized empty circles or card numbering.
+    d.rounded_rectangle((38,38,1042,1312),radius=42,outline=accent,width=3)
+    d.ellipse((900,-170,1160,90),outline=(34,112,103),width=4)
+    d.ellipse((-160,1120,100,1380),outline=(34,112,103),width=4)
 
-    # Brand header: no emoji or unsupported Unicode symbols.
-    d.rounded_rectangle((78,78,1002,190),radius=28,fill=(249,193,59))
-    # Use a crisp vector brand mark so tiny raster text or unsupported glyphs cannot appear.
-    d.ellipse((104,95,180,171),fill=(8,74,65))
-    d.line((121,132,142,113,163,132),fill=(255,255,255),width=6)
-    d.line((127,130,127,157,157,157,157,130),fill=(255,255,255),width=5)
-    d.rectangle((138,139,147,157),fill=(249,193,59))
-    draw_bn(d,(205,135),"HOME BD INFO",font(39,True),(8,38,48),anchor="lm")
-    d.rounded_rectangle((785,105,970,163),radius=18,fill=(8,67,61))
-    draw_bn(d,(877,134),f"কার্ড {int(number)} / ৪",font(24,True),(255,255,255),anchor="mm")
+    # Compact brand bar. English brand uses a Latin font, not a Bengali font.
+    d.rounded_rectangle((76,72,1004,174),radius=26,fill=(249,193,59))
+    d.ellipse((99,86,174,161),fill=(8,74,65))
+    d.line((116,124,136,105,157,124),fill=(255,255,255),width=6)
+    d.line((122,122,122,148,151,148,151,122),fill=(255,255,255),width=5)
+    d.rectangle((134,132,141,148),fill=(249,193,59))
+    draw_bn(d,(202,123),"হোম বিডি ইনফো",font(34,True),(8,38,48),anchor="lm")
+    d.text((204,151),"HOME BD INFO",font=latin_font(15,True),fill=(8,65,59),anchor="lm")
 
     heading=str(card.get("heading","গুরুত্বপূর্ণ তথ্য")).strip()
     body=str(card.get("body","")).strip()
-    # Short eyebrow label gives the headline a clear hierarchy.
-    draw_bn(d,(105,255),"জেনে নিন",font(27,True),accent)
-    hf=font(59,True)
-    hlines=_wrap_bn(d,heading,hf,865)
+    draw_bn(d,(100,225),"জেনে নিন",font(26,True),accent)
+    hf=font(57,True)
+    hlines=_wrap_bn(d,heading,hf,880)
     if len(hlines)>2:
-        hf=font(51,True); hlines=_wrap_bn(d,heading,hf,865)
-    y=315
-    for line in hlines[:2]:
-        draw_bn(d,(105,y),line,hf,(255,225,151)); y+=78
-    d.rounded_rectangle((105,y+5,250,y+13),radius=4,fill=accent)
+        hf=font(49,True); hlines=_wrap_bn(d,heading,hf,880)
+    hy=280
+    for line in hlines[:3]:
+        draw_bn(d,(100,hy),line,hf,(255,226,158)); hy+=72
+    d.rounded_rectangle((100,hy+4,235,hy+12),radius=4,fill=accent)
 
-    # Separate information into readable blocks. Bullets are drawn as circles,
-    # avoiding missing-glyph squares from Unicode icon characters.
-    panel_top=y+55
-    d.rounded_rectangle((78,panel_top,1002,1080),radius=34,fill=(246,248,243))
+    # IMPORTANT: split Bengali sentences correctly so each becomes its own compact card.
     sentences=[s.strip() for s in re.split(r"(?<=[।!?])\\s+",body) if s.strip()]
     if not sentences: sentences=[body or "বিস্তারিত তথ্য শিগগিরই জানানো হবে।"]
     if len(sentences)>3:
         sentences=[" ".join(sentences[:2])]+sentences[2:3]
-    available=1080-panel_top-55
-    base_size=43 if len(sentences)<=2 else 39
-    bf=font(base_size,False)
-    wrapped=[_wrap_bn(d,s,bf,760) for s in sentences]
-    total=sum(max(1,len(lines))*62+26 for lines in wrapped)
-    if total>available:
-        bf=font(36,False)
-        wrapped=[_wrap_bn(d,s,bf,760) for s in sentences]
-        total=sum(max(1,len(lines))*54+22 for lines in wrapped)
-    gap=max(18,(available-total)//max(1,len(sentences)+1))
-    line_height=62 if base_size==43 else 54
-    cy=panel_top+gap
-    for lines in wrapped:
-        d.ellipse((125,cy+17,145,cy+37),fill=accent)
-        for line in lines:
-            draw_bn(d,(170,cy),line,bf,(24,48,55))
-            cy+=line_height
-        cy+=22
 
-    # Footer slogan uses plain Bengali text; separator is a drawn line, not a font glyph.
-    d.rounded_rectangle((120,1150,960,1240),radius=25,fill=(249,193,59))
-    draw_bn(d,(510,1195),"তথ্য জানুন",font(30,True),(8,38,48),anchor="rm")
-    d.line((540,1172,540,1218),fill=(8,80,70),width=3)
-    draw_bn(d,(570,1195),"সচেতন থাকুন",font(30,True),(8,38,48),anchor="lm")
+    panel_x=76; panel_w=928; inner_x=112; text_x=165
+    content_top=hy+55
+    footer_top=1190
+    max_bottom=footer_top-30
+    available=max_bottom-content_top
+    # Estimate wrapped lines and choose font/spacing to fit the available height.
+    chosen_size=42 if len(sentences)<=2 else 38
+    bf=font(chosen_size,False)
+    line_h=59 if chosen_size==42 else 53
+    wrapped=[_wrap_bn(d,s,bf,760) for s in sentences]
+    card_heights=[max(112,len(lines)*line_h+48) for lines in wrapped]
+    gap=20
+    needed=sum(card_heights)+gap*(len(card_heights)-1)
+    if needed>available:
+        chosen_size=35; bf=font(chosen_size,False); line_h=49
+        wrapped=[_wrap_bn(d,s,bf,760) for s in sentences]
+        card_heights=[max(104,len(lines)*line_h+42) for lines in wrapped]
+        gap=15; needed=sum(card_heights)+gap*(len(card_heights)-1)
+    if needed>available:
+        # Last-resort compact fit: preserve all text, reduce vertical rhythm.
+        line_h=44; gap=10
+        card_heights=[max(94,len(lines)*line_h+34) for lines in wrapped]
+        needed=sum(card_heights)+gap*(len(card_heights)-1)
+    cy=content_top+max(0,(available-needed)//2)
+    for idx,(lines,ch) in enumerate(zip(wrapped,card_heights)):
+        d.rounded_rectangle((panel_x,cy,panel_x+panel_w,cy+ch),radius=25,fill=(247,249,245))
+        d.rounded_rectangle((panel_x,cy+18,panel_x+10,cy+ch-18),radius=5,fill=accent)
+        block_h=len(lines)*line_h
+        ty=cy+(ch-block_h)//2
+        for line in lines:
+            draw_bn(d,(text_x,ty),line,bf,(24,48,55))
+            ty+=line_h
+        cy+=ch+gap
+
+    # Footer is compact and aligned; no unsupported symbols.
+    d.rounded_rectangle((150,1210,930,1280),radius=22,fill=(249,193,59))
+    draw_bn(d,(540,1245),"তথ্য জানুন  •  সচেতন থাকুন",font(27,True),(8,38,48),anchor="mm")
     return im
 
 
