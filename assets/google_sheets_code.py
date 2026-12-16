@@ -1824,9 +1824,14 @@ function setupImageAutomationSheets() {
       sheet.getRange(1, 1, 1, spec.headers.length).setValues([spec.headers]);
     } else {
       const existing = sheet.getRange(1, 1, 1, Math.max(lastCol, spec.headers.length)).getValues()[0];
-      const mismatch = spec.headers.some((h, i) => String(existing[i] || "").trim() !== h);
-      if (mismatch) {
+      const existingHeaders = existing.map(v => String(v || "").trim()).filter(Boolean);
+      const isCompatiblePrefix = existingHeaders.length <= spec.headers.length &&
+        existingHeaders.every((h, i) => h === spec.headers[i]);
+      if (!isCompatiblePrefix) {
         throw new Error(spec.name + " শীটের Header ভিন্ন। নিরাপত্তার জন্য বিদ্যমান ডেটা পরিবর্তন করা হয়নি।");
+      }
+      if (existingHeaders.length < spec.headers.length) {
+        sheet.getRange(1, 1, 1, spec.headers.length).setValues([spec.headers]);
       }
     }
 
