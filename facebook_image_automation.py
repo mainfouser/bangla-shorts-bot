@@ -78,7 +78,7 @@ def plan_approved_queue(q,reg):
         image_no=int(item.get("Image Number") or 1)
         if not reel_at: continue
         offset=IMAGE_OFFSETS_HOURS[min(max(image_no-1,0),3)]
-        preferred=reel_at+timedelta(hours=offset)
+        preferred=(reel_at.astimezone(BD_TZ)+timedelta(hours=offset)).astimezone(timezone.utc)
         approved.append((preferred,reel_at,image_no,row_no,item))
     approved.sort(key=lambda x:(x[0],x[1],x[2]))
     for preferred,reel_at,image_no,row_no,item in approved:
