@@ -1792,7 +1792,7 @@ function checkTelegramUpdates() {
 
 const IMAGE_QUEUE_HEADERS = [
   "Task ID", "Source Row", "Post ID", "Post Title", "Voiceover Script",
-  "Post URL", "Reel Published At", "Image Number", "Scheduled At UTC",
+  "Post URL", "Facebook Reel URL", "Reel Published At", "Image Number", "Scheduled At UTC",
   "Status", "Image SHA256", "Facebook Photo ID", "Facebook Post ID",
   "Caption", "Attempt Count", "Last Error", "Card JSON", "Telegram Message ID", "Preview Sent At UTC"
 ];
