@@ -6,7 +6,7 @@ on:
     workflows: ["Publish Bangla Shorts"]
     types: [completed]
   schedule:
-    - cron: "*/15 * * * *"
+    - cron: "7,22,37,52 * * * *"
 
 concurrency:
   group: facebook-image-posts
