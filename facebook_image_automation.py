@@ -335,9 +335,10 @@ def telegram_preview(image, task, title, queue_row):
     image.save(buf,format="JPEG",quality=91,optimize=True)
     buf.seek(0)
     markup={"inline_keyboard":[
-      [{"text":"✅ অনুমোদন","callback_data":f"IMG_APPROVE_{queue_row}"},
-       {"text":"🔄 নতুন ছবি","callback_data":f"IMG_REGENERATE_{queue_row}"}],
-      [{"text":"❌ বাতিল","callback_data":f"IMG_REJECT_{queue_row}"}]
+      [{"text":"✅ অনুমোদন — নির্ধারিত সময়ে","callback_data":f"IMG_APPROVE_{queue_row}"}],
+      [{"text":"⚡ এখনই প্রকাশ","callback_data":f"IMG_PUBLISHNOW_{queue_row}"}],
+      [{"text":"🔄 নতুন ছবি","callback_data":f"IMG_REGENERATE_{queue_row}"},
+       {"text":"❌ বাতিল","callback_data":f"IMG_REJECT_{queue_row}"}]
     ]}
     r=requests.post(f"https://api.telegram.org/bot{token}/sendPhoto",
       data={"chat_id":chat,"caption":f"🖼️ <b>Home BD Info ছবি প্রিভিউ</b>\\n{title}\\nছবি: {task}",
@@ -430,9 +431,13 @@ def main():
                 update_row(q,offset,item,QH)
                 print("Replacement preview failed; queued for retry:",e)
             continue
-        if item.get("Status")!="APPROVED": continue
-        due=parse_dt(item.get("Scheduled At UTC"))
-        if not due or due>utcnow(): continue
+        status=item.get("Status")
+        if status not in ("APPROVED","PUBLISH_NOW"): continue
+        # Immediate publication bypasses the scheduled timestamp only after
+        # the user confirms the second Telegram prompt.
+        if status=="APPROVED":
+            due=parse_dt(item.get("Scheduled At UTC"))
+            if not due or due>utcnow(): continue
         source_row=int(item.get("Source Row") or 0)
         if source_row<2 or source_row>len(src_rows): continue
         get=lambda k: src_rows[source_row-1][hm[k]] if hm[k]<len(src_rows[source_row-1]) else ""
