@@ -209,6 +209,23 @@ def main():
     # Process at most one due task per run, avoiding bursts and overlapping workflow jobs.
     qrows=values(q); registered={str(x.get("Image SHA256","")) for x in values(reg)}
     for offset,item in enumerate(qrows,start=2):
+        if item.get("Status")=="REGENERATE_REQUESTED":
+            try:
+                cards=generate_cards(item.get("Post Title",""),item.get("Voiceover Script",""),article_text(item.get("Post URL","")))
+                card=cards[int(item.get("Image Number") or 1)-1]
+                image=render(card,int(item.get("Image Number") or 1))
+                item["Card JSON"]=json.dumps(card,ensure_ascii=False)
+                item["Status"]="PENDING_APPROVAL"
+                update_row(q,offset,item,QH)
+                message_id=telegram_preview(image,item.get("Task ID",""),item.get("Post Title",""),offset)
+                item["Telegram Message ID"]=message_id
+                item["Preview Sent At UTC"]=utcnow().isoformat()
+                update_row(q,offset,item,QH)
+            except Exception as e:
+                item["Status"]="PREVIEW_ERROR"
+                item["Last Error"]=str(e)[:1000]
+                update_row(q,offset,item,QH)
+            continue
         if item.get("Status")!="APPROVED": continue
         due=parse_dt(item.get("Scheduled At UTC"))
         if not due or due>utcnow(): continue
