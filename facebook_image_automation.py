@@ -198,19 +198,11 @@ def render(card,number,logo_path="logo.png"):
 
     # Brand header: no emoji or unsupported Unicode symbols.
     d.rounded_rectangle((78,78,1002,190),radius=28,fill=(249,193,59))
-    logo_ok=False
-    if os.path.exists(logo_path):
-        try:
-            logo=Image.open(logo_path).convert("RGBA")
-            logo.thumbnail((76,76))
-            im.paste(logo,(105,96),logo)
-            d=ImageDraw.Draw(im); logo_ok=True
-        except Exception:
-            logo_ok=False
-    if not logo_ok:
-        d.ellipse((104,95,180,171),fill=(8,74,65))
-        d.line((123,133,142,115,161,133),fill=(255,255,255),width=6)
-        d.rectangle((128,132,156,157),outline=(255,255,255),width=5)
+    # Use a crisp vector brand mark so tiny raster text or unsupported glyphs cannot appear.
+    d.ellipse((104,95,180,171),fill=(8,74,65))
+    d.line((121,132,142,113,163,132),fill=(255,255,255),width=6)
+    d.line((127,130,127,157,157,157,157,130),fill=(255,255,255),width=5)
+    d.rectangle((138,139,147,157),fill=(249,193,59))
     draw_bn(d,(205,135),"HOME BD INFO",font(39,True),(8,38,48),anchor="lm")
     d.rounded_rectangle((785,105,970,163),radius=18,fill=(8,67,61))
     draw_bn(d,(877,134),f"কার্ড {int(number)} / ৪",font(24,True),(255,255,255),anchor="mm")
