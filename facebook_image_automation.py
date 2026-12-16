@@ -224,7 +224,7 @@ def render(card,number,logo_path="logo.png"):
     d.rounded_rectangle((100,hy+4,235,hy+12),radius=4,fill=accent)
 
     # IMPORTANT: split Bengali sentences correctly so each becomes its own compact card.
-    sentences=[s.strip() for s in re.split(r"(?<=[।!?])\\s+",body) if s.strip()]
+    sentences=[s.strip() for s in re.split(r"(?<=[।!?])\s+",body) if s.strip()]
     if not sentences: sentences=[body or "বিস্তারিত তথ্য শিগগিরই জানানো হবে।"]
     if len(sentences)>3:
         sentences=[" ".join(sentences[:2])]+sentences[2:3]
