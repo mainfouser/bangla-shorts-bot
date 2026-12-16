@@ -430,6 +430,41 @@ def cleanup_completed_image_releases(q):
             update_row(q,row_no,item,QH)
         print(f"Deleted image Release {release_id}; all four Facebook posts are PUBLISHED.")
 
+def ensure_releases_for_existing_queue(q):
+    """Backfill GitHub Releases for four-image Reel groups already present in Image_Queue."""
+    groups={}
+    for row_no,item in enumerate(values(q),start=2):
+        key=(str(item.get("Source Row","")),str(item.get("Post ID","")))
+        groups.setdefault(key,[]).append((row_no,item))
+    for (source_row,post_id),entries in groups.items():
+        if len(entries)!=4: continue
+        if {str(x.get("Image Number","")) for _,x in entries}!={"1","2","3","4"}: continue
+        if all(x.get("Image Release ID") for _,x in entries): continue
+        try:
+            ordered=sorted(entries,key=lambda pair:int(pair[1].get("Image Number") or 0))
+            cards=[json.loads(item.get("Card JSON") or "{}") for _,item in ordered]
+            if not all(cards): raise RuntimeError("Card JSON missing in an existing queue group")
+            images=[render(card,int(item.get("Image Number") or 1)) for (_,item),card in zip(ordered,cards)]
+            existing_id=next((str(x.get("Image Release ID")) for _,x in entries if x.get("Image Release ID")), "")
+            existing_tag=next((str(x.get("Image Release Tag")) for _,x in entries if x.get("Image Release Tag")), "")
+            if existing_id:
+                release_id,release_tag=existing_id,existing_tag
+            else:
+                title=ordered[0][1].get("Post Title","")
+                release_id,release_tag=create_or_resume_image_release(
+                    f"row-{source_row}-{post_id}",title,images)
+            for row_no,item in entries:
+                item["Image Release ID"]=release_id
+                item["Image Release Tag"]=release_tag
+                item["Image Release Status"]="STORED"
+                update_row(q,row_no,item,QH)
+            print(f"Backfilled image Release {release_id} for existing Reel queue group.")
+        except Exception as e:
+            for row_no,item in entries:
+                item["Last Error"]="GitHub Release storage retry: "+str(e)[:800]
+                update_row(q,row_no,item,QH)
+            print("Existing image Release backfill failed; keeping queue images:",e)
+
 def main():
     ss=connect(); src=ss.worksheet("Shorts_Queue")
     q=ensure_ws(ss,QUEUE,QH); reg=ensure_ws(ss,REGISTRY,RH)
@@ -468,6 +503,8 @@ def main():
             q.append_row([task,idx,post_id,title,script,url,published.isoformat(),n,schedule.isoformat(),"PENDING_APPROVAL","","","",caption,0,"",card_json,"","",reel_url,release_id,release_tag,"STORED"],value_input_option="USER_ENTERED")
             known.add(task)
         print(f"Enqueued four image posts for Shorts row {idx}; Release {release_id} stores all JPGs.")
+    # Ensure pre-existing four-image queue groups are also stored in Releases.
+    ensure_releases_for_existing_queue(q)
     # Recover any Telegram preview interrupted by a transient API failure.
     recover_missing_previews(q)
     # Schedule all approved images together, balancing both daily Reels.
