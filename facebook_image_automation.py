@@ -439,7 +439,7 @@ def ensure_releases_for_existing_queue(q):
     for (source_row,post_id),entries in groups.items():
         if len(entries)!=4: continue
         if {str(x.get("Image Number","")) for _,x in entries}!={"1","2","3","4"}: continue
-        if all(x.get("Image Release ID") for _,x in entries): continue
+        if all(x.get("Image Release ID") and x.get("Image Release Status")=="STORED" for _,x in entries): continue
         if all(x.get("Status")=="PUBLISHED" for _,x in entries): continue
         try:
             ordered=sorted(entries,key=lambda pair:int(pair[1].get("Image Number") or 0))
@@ -536,6 +536,10 @@ def main():
             continue
         status=item.get("Status")
         if status not in ("APPROVED","PUBLISH_NOW"): continue
+        if not item.get("Image Release ID") or item.get("Image Release Status")!="STORED":
+            item["Last Error"]="GitHub Release storage is not confirmed; Facebook publication is paused."
+            update_row(q,offset,item,QH)
+            continue
         # Immediate publication bypasses the scheduled timestamp only after
         # the user confirms the second Telegram prompt.
         if status=="APPROVED":
