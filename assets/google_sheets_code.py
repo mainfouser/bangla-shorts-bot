@@ -1285,6 +1285,12 @@ function handleApprovalCallback_(callbackQuery) {
     return;
   }
 
+  const imageMatch = data.match(/^IMG_(APPROVE|REGENERATE|REJECT)_(\d+)$/);
+  if (imageMatch) {
+    handleImageApprovalCallback_(callbackQuery, imageMatch[1], Number(imageMatch[2]));
+    return;
+  }
+
   const match = data.match(/^(APPROVE|SCHEDULE|REGENERATE|REJECT)_(\d+)$/);
   if (!match) {
     try { answerCallbackQuery_(callbackId, "Invalid action."); } catch (e) {}
@@ -1788,7 +1794,7 @@ const IMAGE_QUEUE_HEADERS = [
   "Task ID", "Source Row", "Post ID", "Post Title", "Voiceover Script",
   "Post URL", "Reel Published At", "Image Number", "Scheduled At UTC",
   "Status", "Image SHA256", "Facebook Photo ID", "Facebook Post ID",
-  "Caption", "Attempt Count", "Last Error"
+  "Caption", "Attempt Count", "Last Error", "Card JSON", "Telegram Message ID", "Preview Sent At UTC"
 ];
 
 const IMAGE_REGISTRY_HEADERS = [
@@ -1837,4 +1843,52 @@ function setupImageAutomationSheets() {
   });
 
   Logger.log("Image_Queue এবং Image_Publication_Registry প্রস্তুত। Shorts_Queue অপরিবর্তিত আছে।");
+}
+
+
+// ============================================================
+// IMAGE PREVIEW APPROVAL - isolated from existing Shorts buttons
+// ============================================================
+function handleImageApprovalCallback_(callbackQuery, action, rowNumber) {
+  const message = callbackQuery.message;
+  const chatId = String(message.chat.id);
+  if (chatId !== getProperty_("TELEGRAM_CHAT_ID")) {
+    try { answerCallbackQuery_(callbackQuery.id, "অনুমতি নেই।"); } catch (e) {}
+    return;
+  }
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) {
+    try { answerCallbackQuery_(callbackQuery.id, "একটু পরে চেষ্টা করুন।"); } catch (e) {}
+    return;
+  }
+  try {
+    const sheet = getSpreadsheet_().getSheetByName("Image_Queue");
+    if (!sheet || rowNumber < 2 || rowNumber > sheet.getLastRow()) throw new Error("Image task পাওয়া যায়নি।");
+    const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(String);
+    const map = {};
+    headers.forEach((h, i) => { map[h] = i + 1; });
+    const status = String(sheet.getRange(rowNumber, map["Status"]).getValue() || "");
+    if (status !== "PENDING_APPROVAL") {
+      answerCallbackQuery_(callbackQuery.id, "এই ছবিটি ইতিমধ্যে প্রসেস হয়েছে।");
+      return;
+    }
+    const next = action === "APPROVE" ? "APPROVED" :
+      action === "REGENERATE" ? "REGENERATE_REQUESTED" : "REJECTED";
+    sheet.getRange(rowNumber, map["Status"]).setValue(next);
+    answerCallbackQuery_(callbackQuery.id,
+      action === "APPROVE" ? "ছবি অনুমোদিত হয়েছে।" :
+      action === "REGENERATE" ? "নতুন ছবি তৈরির অনুরোধ নেওয়া হয়েছে।" : "ছবি বাতিল হয়েছে।");
+    editTelegramReplyMarkup_(chatId, message.message_id, { inline_keyboard: [] });
+    const labels = {
+      APPROVED: "✅ অনুমোদিত — নির্ধারিত সময়ে Facebook-এ প্রকাশ হবে।",
+      REGENERATE_REQUESTED: "🔄 নতুন ছবি তৈরির অনুরোধ নেওয়া হয়েছে।",
+      REJECTED: "❌ ছবিটি বাতিল করা হয়েছে।"
+    };
+    editTelegramMessageCaption_(chatId, message.message_id,
+      String(message.caption || "Home BD Info Image") + "\\n\\n" + labels[next]);
+  } catch (err) {
+    try { answerCallbackQuery_(callbackQuery.id, "ত্রুটি: " + err.message); } catch (e) {}
+  } finally {
+    lock.releaseLock();
+  }
 }
