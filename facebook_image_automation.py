@@ -18,7 +18,7 @@ API="https://graph.facebook.com/v21.0"
 ACTIVATION_UTC=datetime(2026,12,16,4,1,tzinfo=timezone.utc)
 QUEUE="Image_Queue"
 REGISTRY="Image_Publication_Registry"
-QH=["Task ID","Source Row","Post ID","Post Title","Voiceover Script","Post URL","Reel Published At","Image Number","Scheduled At UTC","Status","Image SHA256","Facebook Photo ID","Facebook Post ID","Caption","Attempt Count","Last Error","Card JSON","Telegram Message ID","Preview Sent At UTC"]
+QH=["Task ID","Source Row","Post ID","Post Title","Voiceover Script","Post URL","Facebook Reel URL","Reel Published At","Image Number","Scheduled At UTC","Status","Image SHA256","Facebook Photo ID","Facebook Post ID","Caption","Attempt Count","Last Error","Card JSON","Telegram Message ID","Preview Sent At UTC"]
 RH=["Image SHA256","Task ID","Source Row","Image Number","Facebook Post ID","Published At UTC","Duplicate Check"]
 SCOPES=["https://www.googleapis.com/auth/spreadsheets","https://www.googleapis.com/auth/drive"]
 
@@ -34,6 +34,12 @@ def parse_dt(v):
         d=datetime.fromisoformat(s.replace("Z","+00:00"))
         return d.replace(tzinfo=timezone.utc) if d.tzinfo is None else d.astimezone(timezone.utc)
     except Exception: return None
+
+# Bangladesh scheduling uses UTC+06:00. Four preferred offsets per Reel are
+# globally balanced so posts from the morning and evening Reels do not collide.
+BD_TZ=timezone(timedelta(hours=6))
+IMAGE_OFFSETS_HOURS=(2,5,8,11)
+MIN_IMAGE_GAP=timedelta(hours=2,minutes=30)
 
 def connect():
     c=Credentials.from_service_account_info(CREDS,scopes=SCOPES)
@@ -57,6 +63,49 @@ def values(ws):
 
 def update_row(ws,row,record,headers):
     ws.update(range_name=f"A{row}:{gspread.utils.rowcol_to_a1(row,len(headers))}",values=[[record.get(h,"") for h in headers]],value_input_option="USER_ENTERED")
+
+def plan_approved_queue(q):
+    """Recalculate approved tasks into one 24-hour, Bangladesh-time-aware queue."""
+    rows=values(q)
+    # Registry provides actual completed-publication times.
+    completed=[parse_dt(x.get("Published At UTC")) for x in values(reg)]
+    completed=[x for x in completed if x]
+    cursor=max(completed)+MIN_IMAGE_GAP if completed else None
+    approved=[]
+    for row_no,item in enumerate(rows,start=2):
+        if item.get("Status")!="APPROVED": continue
+        reel_at=parse_dt(item.get("Reel Published At"))
+        image_no=int(item.get("Image Number") or 1)
+        if not reel_at: continue
+        offset=IMAGE_OFFSETS_HOURS[min(max(image_no-1,0),3)]
+        preferred=reel_at+timedelta(hours=offset)
+        approved.append((preferred,reel_at,image_no,row_no,item))
+    approved.sort(key=lambda x:(x[0],x[1],x[2]))
+    for preferred,reel_at,image_no,row_no,item in approved:
+        scheduled=preferred if cursor is None or preferred>cursor else cursor
+        item["Scheduled At UTC"]=scheduled.astimezone(timezone.utc).isoformat()
+        update_row(q,row_no,item,QH)
+        cursor=scheduled+MIN_IMAGE_GAP
+    print(f"Global queue planned: {len(approved)} approved images; minimum gap {MIN_IMAGE_GAP}.")
+
+def recover_missing_previews(q):
+    """Resend previews for queued tasks whose earlier Telegram send failed."""
+    for row_no,item in enumerate(values(q),start=2):
+        if item.get("Status")!="PENDING_APPROVAL" or item.get("Telegram Message ID"):
+            continue
+        try:
+            card=json.loads(item.get("Card JSON") or "{}")
+            if not card: continue
+            image=render(card,int(item.get("Image Number") or 1))
+            message_id=telegram_preview(image,item.get("Task ID",""),item.get("Post Title",""),row_no)
+            item["Telegram Message ID"]=message_id
+            item["Preview Sent At UTC"]=utcnow().isoformat()
+            item["Last Error"]=""
+            update_row(q,row_no,item,QH)
+        except Exception as e:
+            item["Last Error"]="Telegram preview retry: "+str(e)[:800]
+            update_row(q,row_no,item,QH)
+            print("Preview retry failed for",item.get("Task ID"),e)
 
 def generate_cards(title,script,article):
     if not GEMINI: raise RuntimeError("GEMINI_API_KEY missing")
@@ -177,7 +226,7 @@ def main():
     src_rows=src.get_all_values()
     if not src_rows: return
     hm={h:i for i,h in enumerate(src_rows[0])}
-    required=["Post ID","Post Title","Post URL","Bangla Voiceover Script","Facebook Status","Facebook Published At"]
+    required=["Post ID","Post Title","Post URL","Facebook URL","Bangla Voiceover Script","Facebook Status","Facebook Published At"]
     missing=[h for h in required if h not in hm]
     if missing: raise RuntimeError("Shorts_Queue missing required headers: "+", ".join(missing))
     qrows=values(q); known={str(x.get("Task ID","")) for x in qrows}
@@ -190,7 +239,7 @@ def main():
         post_id=get("Post ID").strip()
         task_base=f"row-{idx}-{post_id}"
         if any(t.startswith(task_base+"-") for t in known): continue
-        title=get("Post Title").strip(); script=get("Bangla Voiceover Script").strip(); url=get("Post URL").strip()
+        title=get("Post Title").strip(); script=get("Bangla Voiceover Script").strip(); url=get("Post URL").strip(); reel_url=get("Facebook URL").strip()
         if not url.startswith("https://"): continue
         article=article_text(url)
         cards=generate_cards(title,script,article)
@@ -198,16 +247,20 @@ def main():
         for n,card in enumerate(cards,1):
             task=f"{task_base}-{n}"
             caption=str(card.get("caption") or title).strip()+"\n\n#HomeBDInfo"
-            schedule=published+timedelta(hours=2+n) # n=1 => +3h
+            schedule=published+timedelta(hours=IMAGE_OFFSETS_HOURS[n-1])
             image=render(card,n)
             card_json=json.dumps(card,ensure_ascii=False)
             queue_row=len(q.get_all_values())+1
-            q.append_row([task,idx,post_id,title,script,url,published.isoformat(),n,schedule.isoformat(),"PENDING_APPROVAL","","","",caption,0,"",card_json,"",""],value_input_option="USER_ENTERED")
+            q.append_row([task,idx,post_id,title,script,url,reel_url,published.isoformat(),n,schedule.isoformat(),"PENDING_APPROVAL","","","",caption,0,"",card_json,"",""],value_input_option="USER_ENTERED")
             message_id=telegram_preview(image,task,title,queue_row)
             q.update_cell(queue_row,18,message_id)
             q.update_cell(queue_row,19,utcnow().isoformat())
             known.add(task)
         print(f"Enqueued four image posts for Shorts row {idx}")
+    # Recover any Telegram preview interrupted by a transient API failure.
+    recover_missing_previews(q)
+    # Schedule all approved images together, balancing both daily Reels.
+    plan_approved_queue(q)
     # Process at most one due task per run, avoiding bursts and overlapping workflow jobs.
     qrows=values(q); registered={str(x.get("Image SHA256","")) for x in values(reg)}
     for offset,item in enumerate(qrows,start=2):
@@ -250,7 +303,15 @@ def main():
         try:
             digest,photo_id,post_id=fb_publish(image,item.get("Caption",""))
             item["Facebook Photo ID"]=photo_id; item["Facebook Post ID"]=post_id
-            add_first_comment(post_id,item.get("Post URL",""))
+            image_number=int(item.get("Image Number") or 0)
+            if image_number==1:
+                add_first_comment(post_id,item.get("Post URL",""))
+            elif image_number==2:
+                reel_link=item.get("Facebook Reel URL","").strip()
+                if reel_link.startswith("https://"):
+                    add_first_comment(post_id,reel_link)
+                else:
+                    print("Facebook Reel URL missing; published image without a link comment.")
             item["Status"]="PUBLISHED"; item["Last Error"]=""
             reg.append_row([digest,item.get("Task ID"),item.get("Source Row"),item.get("Image Number"),post_id,utcnow().isoformat(),"UNIQUE"],value_input_option="USER_ENTERED")
         except Exception as e:
