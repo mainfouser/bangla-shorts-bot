@@ -230,7 +230,7 @@ def main():
     missing=[h for h in required if h not in hm]
     if missing: raise RuntimeError("Shorts_Queue missing required headers: "+", ".join(missing))
     qrows=values(q); known={str(x.get("Task ID","")) for x in qrows}
-    # Enqueue each successfully published Reel once; image schedule is 3h, then hourly.
+    # Enqueue each successful Reel once; preferred image offsets are +2h, +5h, +8h, +11h.
     for idx,row in enumerate(src_rows[1:],start=2):
         get=lambda k: row[hm[k]] if hm[k]<len(row) else ""
         if get("Facebook Status").strip().upper()!="PUBLISHED": continue
