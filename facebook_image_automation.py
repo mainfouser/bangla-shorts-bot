@@ -448,7 +448,7 @@ def main():
         if not published or published < ACTIVATION_UTC: continue
         post_id=get("Post ID").strip()
         task_base=f"row-{idx}-{post_id}"
-        if any(t.startswith(task_base+"-") for t in known): continue
+        if all(f"{task_base}-{n}" in known for n in range(1,5)): continue
         title=get("Post Title").strip(); script=get("Bangla Voiceover Script").strip(); url=get("Post URL").strip(); reel_url=get("Facebook URL").strip()
         if not url.startswith("https://"): continue
         article=article_text(url)
@@ -460,14 +460,12 @@ def main():
         release_id,release_tag=create_or_resume_image_release(task_base,title,rendered)
         for n,(card,image) in enumerate(zip(cards,rendered),1):
             task=f"{task_base}-{n}"
+            if task in known: continue
             caption=str(card.get("caption") or title).strip()+"\n\n#HomeBDInfo"
             schedule=published+timedelta(hours=IMAGE_OFFSETS_HOURS[n-1])
             card_json=json.dumps(card,ensure_ascii=False)
             queue_row=len(q.get_all_values())+1
             q.append_row([task,idx,post_id,title,script,url,published.isoformat(),n,schedule.isoformat(),"PENDING_APPROVAL","","","",caption,0,"",card_json,"","",reel_url,release_id,release_tag,"STORED"],value_input_option="USER_ENTERED")
-            message_id=telegram_preview(image,task,title,queue_row)
-            q.update_cell(queue_row,18,message_id)
-            q.update_cell(queue_row,19,utcnow().isoformat())
             known.add(task)
         print(f"Enqueued four image posts for Shorts row {idx}; Release {release_id} stores all JPGs.")
     # Recover any Telegram preview interrupted by a transient API failure.
