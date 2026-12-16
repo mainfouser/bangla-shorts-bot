@@ -881,7 +881,7 @@ def create_dynamic_topic_graphic_clip(
         card_png = os.path.join(work_dir, f"motion_card_{clip_idx}.png")
         clip_mp4 = os.path.join(work_dir, f"motion_card_{clip_idx}.mp4")
 
-        clean_head = re.sub(r"#\\w+", "", str(headline or "")).strip()
+        clean_head = re.sub(r"#\w+", "", str(headline or "")).strip()
         points = [str(p).strip() for p in (bullet_points or []) if str(p).strip() and len(str(p).strip()) > 5][:3]
         if not points:
             points = ["গুরুত্বপূর্ণ তথ্যগুলো জেনে নিন"]
