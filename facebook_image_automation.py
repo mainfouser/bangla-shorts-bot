@@ -129,6 +129,29 @@ def render(card,number,logo_path="logo.png"):
     draw_bn(d,(540,1157),"তথ্য জানুন • সচেতন থাকুন",font(32,True),(8,30,46),anchor="mm")
     return im
 
+
+def telegram_preview(image, task, title, queue_row):
+    token=os.environ.get("TELEGRAM_BOT_TOKEN","")
+    chat=os.environ.get("TELEGRAM_CHAT_ID","")
+    if not token or not chat:
+        raise RuntimeError("Telegram secrets missing; image approval is mandatory")
+    buf=io.BytesIO()
+    image.save(buf,format="JPEG",quality=91,optimize=True)
+    buf.seek(0)
+    markup={"inline_keyboard":[
+      [{"text":"✅ অনুমোদন","callback_data":f"IMG_APPROVE_{queue_row}"},
+       {"text":"🔄 নতুন ছবি","callback_data":f"IMG_REGENERATE_{queue_row}"}],
+      [{"text":"❌ বাতিল","callback_data":f"IMG_REJECT_{queue_row}"}]
+    ]}
+    r=requests.post(f"https://api.telegram.org/bot{token}/sendPhoto",
+      data={"chat_id":chat,"caption":f"🖼️ <b>Home BD Info ছবি প্রিভিউ</b>\\n{title}\\nছবি: {task}",
+            "parse_mode":"HTML","reply_markup":json.dumps(markup,ensure_ascii=False)},
+      files={"photo":("homebdinfo-preview.jpg",buf,"image/jpeg")},timeout=60)
+    r.raise_for_status()
+    data=r.json()
+    if not data.get("ok"): raise RuntimeError("Telegram preview failed: "+str(data))
+    return str(data["result"]["message_id"])
+
 def fb_publish(image,caption):
     buf=io.BytesIO(); image.save(buf,format="JPEG",quality=91,optimize=True); buf.seek(0)
     digest=hashlib.sha256(buf.getvalue()).hexdigest()
@@ -174,21 +197,27 @@ def main():
             task=f"{task_base}-{n}"
             caption=str(card.get("caption") or title).strip()+"\n\n#HomeBDInfo"
             schedule=published+timedelta(hours=2+n) # n=1 => +3h
-            q.append_row([task,idx,post_id,title,script,url,published.isoformat(),n,schedule.isoformat(),"SCHEDULED","","","","",0,""],value_input_option="USER_ENTERED")
+            image=render(card,n)
+            card_json=json.dumps(card,ensure_ascii=False)
+            queue_row=len(q.get_all_values())+1
+            q.append_row([task,idx,post_id,title,script,url,published.isoformat(),n,schedule.isoformat(),"PENDING_APPROVAL","","","",caption,0,"",card_json,"",""],value_input_option="USER_ENTERED")
+            message_id=telegram_preview(image,task,title,queue_row)
+            q.update_cell(queue_row,18,message_id)
+            q.update_cell(queue_row,19,utcnow().isoformat())
             known.add(task)
         print(f"Enqueued four image posts for Shorts row {idx}")
     # Process at most one due task per run, avoiding bursts and overlapping workflow jobs.
     qrows=values(q); registered={str(x.get("Image SHA256","")) for x in values(reg)}
     for offset,item in enumerate(qrows,start=2):
-        if item.get("Status")!="SCHEDULED": continue
+        if item.get("Status")!="APPROVED": continue
         due=parse_dt(item.get("Scheduled At UTC"))
         if not due or due>utcnow(): continue
         source_row=int(item.get("Source Row") or 0)
         if source_row<2 or source_row>len(src_rows): continue
         get=lambda k: src_rows[source_row-1][hm[k]] if hm[k]<len(src_rows[source_row-1]) else ""
         # Rebuild same card data only if needed; content generation remains deterministic enough.
-        cards=generate_cards(item.get("Post Title",""),item.get("Voiceover Script",""),article_text(item.get("Post URL","")))
-        card=cards[int(item.get("Image Number") or 1)-1]
+        card=json.loads(item.get("Card JSON") or "{}")
+        if not card: raise RuntimeError("Approved card JSON missing; refusing to publish")
         image=render(card,int(item.get("Image Number") or 1))
         buf=io.BytesIO(); image.save(buf,format="JPEG",quality=91,optimize=True)
         digest=hashlib.sha256(buf.getvalue()).hexdigest()
