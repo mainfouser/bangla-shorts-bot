@@ -2,6 +2,11 @@ name: Facebook Image Posts
 
 on:
   workflow_dispatch:
+  workflow_run:
+    workflows: ["Publish Bangla Shorts"]
+    types: [completed]
+  schedule:
+    - cron: "*/15 * * * *"
 
 concurrency:
   group: facebook-image-posts
@@ -12,6 +17,7 @@ permissions:
 
 jobs:
   publish-due-images:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
