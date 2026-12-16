@@ -181,61 +181,81 @@ def _wrap_bn(draw,text,f,max_width):
     return lines
 
 def render(card,number,logo_path="logo.png"):
-    """Modern Home BD Info portrait infographic; content panels size to the actual text."""
+    """Four coordinated editorial layouts for Home BD Info infographic cards."""
     W,H=1080,1350
-    # Consistent Home BD Info identity: deep green, restrained red accent, warm ivory.
+    variant=(int(number)-1)%4
+    # One brand identity, four restrained treatments: green, ivory and muted red.
     palettes=[
         ((8,48,39),(15,82,62),(207,73,58)),
-        ((8,48,39),(15,82,62),(207,73,58)),
-        ((8,48,39),(15,82,62),(207,73,58)),
-        ((8,48,39),(15,82,62),(207,73,58))
+        ((13,62,49),(8,43,39),(190,65,53)),
+        ((244,241,229),(225,232,218),(187,65,53)),
+        ((8,45,42),(22,91,68),(218,83,62))
     ]
-    top,bottom,accent=palettes[(int(number)-1)%len(palettes)]
+    top,bottom,accent=palettes[variant]
     im=Image.new("RGB",(W,H),top); px=im.load()
     for y in range(H):
         t=y/(H-1)
         col=tuple(int(top[i]*(1-t)+bottom[i]*t) for i in range(3))
         for x in range(W): px[x,y]=col
     d=ImageDraw.Draw(im)
+    dark=(13,55,43); cream=(250,249,243); ivory=(248,246,237)
+    red=(199,67,54); gold=(220,170,83)
 
-    # Minimal editorial background; no oversized empty circles or card numbering.
-    d.rounded_rectangle((38,38,1042,1312),radius=42,outline=accent,width=3)
-    d.ellipse((900,-170,1160,90),outline=(34,112,103),width=4)
-    d.ellipse((-160,1120,100,1380),outline=(34,112,103),width=4)
+    # Background treatment changes subtly for each image, while staying on-brand.
+    if variant==0:
+        d.rounded_rectangle((38,38,1042,1312),radius=42,outline=gold,width=3)
+        d.arc((860,-140,1170,170),180,300,fill=(49,126,94),width=5)
+        d.arc((-180,1110,130,1420),260,70,fill=(49,126,94),width=5)
+    elif variant==1:
+        d.rectangle((0,0,24,H),fill=red)
+        d.rectangle((24,0,34,H),fill=gold)
+        d.ellipse((850,1030,1190,1370),fill=(12,71,55))
+        d.ellipse((910,1090,1130,1310),outline=(56,133,99),width=5)
+    elif variant==2:
+        d.rectangle((0,0,W,18),fill=red)
+        d.rounded_rectangle((38,38,1042,1312),radius=36,outline=dark,width=3)
+        d.ellipse((850,-140,1170,180),outline=(192,207,187),width=6)
+    else:
+        d.rounded_rectangle((38,38,1042,1312),radius=42,outline=gold,width=3)
+        d.polygon([(0,0),(1080,0),(1080,25),(0,170)],fill=(10,66,51))
+        d.arc((-170,1050,170,1390),270,90,fill=red,width=7)
 
-    # Compact brand bar. English brand uses a Latin font, not a Bengali font.
-    d.rounded_rectangle((76,72,1004,174),radius=26,fill=(248,246,237))
-    d.ellipse((99,86,174,161),fill=(8,74,65))
+    # Consistent compact brand header; Bengali and English use their proper fonts.
+    header_fill=ivory if variant!=2 else dark
+    brand_text=dark if variant!=2 else ivory
+    d.rounded_rectangle((76,72,1004,174),radius=26,fill=header_fill)
+    d.ellipse((99,86,174,161),fill=dark)
     d.line((116,124,136,105,157,124),fill=(255,255,255),width=6)
     d.line((122,122,122,148,151,148,151,122),fill=(255,255,255),width=5)
-    d.rectangle((134,132,141,148),fill=(207,73,58))
-    draw_bn(d,(202,123),"হোম বিডি ইনফো",font(34,True),(8,38,48),anchor="lm")
-    d.text((204,151),"HOME BD INFO",font=latin_font(15,True),fill=(8,65,59),anchor="lm")
+    d.rectangle((134,132,141,148),fill=red)
+    draw_bn(d,(202,123),"হোম বিডি ইনফো",font(34,True),brand_text,anchor="lm")
+    d.text((204,151),"HOME BD INFO",font=latin_font(15,True),fill=brand_text,anchor="lm")
 
     heading=str(card.get("heading","গুরুত্বপূর্ণ তথ্য")).strip()
     body=str(card.get("body","")).strip()
-    draw_bn(d,(100,225),"জেনে নিন",font(26,True),accent)
+    title_light=variant in (0,1,3)
+    title_color=(255,235,190) if title_light else dark
+    label_color=gold if title_light else red
+    draw_bn(d,(100,225),"জেনে নিন",font(26,True),label_color)
     hf=font(57,True)
     hlines=_wrap_bn(d,heading,hf,880)
     if len(hlines)>2:
         hf=font(49,True); hlines=_wrap_bn(d,heading,hf,880)
     hy=280
     for line in hlines[:3]:
-        draw_bn(d,(100,hy),line,hf,(255,226,158)); hy+=72
+        draw_bn(d,(100,hy),line,hf,title_color)
+        hy+=72
     d.rounded_rectangle((100,hy+4,235,hy+12),radius=4,fill=accent)
 
-    # IMPORTANT: split Bengali sentences correctly so each becomes its own compact card.
+    # Correct Bengali sentence splitting; preserve all source text.
     sentences=[s.strip() for s in re.split(r"(?<=[।!?])\s+",body) if s.strip()]
     if not sentences: sentences=[body or "বিস্তারিত তথ্য শিগগিরই জানানো হবে।"]
     if len(sentences)>3:
         sentences=[" ".join(sentences[:2])]+sentences[2:3]
 
-    panel_x=76; panel_w=928; inner_x=112; text_x=165
     content_top=hy+55
-    footer_top=1190
-    max_bottom=footer_top-30
-    available=max_bottom-content_top
-    # Estimate wrapped lines and choose font/spacing to fit the available height.
+    footer_top=1185
+    available=footer_top-content_top-20
     chosen_size=42 if len(sentences)<=2 else 38
     bf=font(chosen_size,False)
     line_h=59 if chosen_size==42 else 53
@@ -247,26 +267,62 @@ def render(card,number,logo_path="logo.png"):
         chosen_size=35; bf=font(chosen_size,False); line_h=49
         wrapped=[_wrap_bn(d,s,bf,760) for s in sentences]
         card_heights=[max(104,len(lines)*line_h+42) for lines in wrapped]
-        gap=15; needed=sum(card_heights)+gap*(len(card_heights)-1)
+        gap=14; needed=sum(card_heights)+gap*(len(card_heights)-1)
     if needed>available:
-        # Last-resort compact fit: preserve all text, reduce vertical rhythm.
-        line_h=44; gap=10
-        card_heights=[max(94,len(lines)*line_h+34) for lines in wrapped]
+        line_h=43; gap=8
+        card_heights=[max(92,len(lines)*line_h+32) for lines in wrapped]
         needed=sum(card_heights)+gap*(len(card_heights)-1)
     cy=content_top+max(0,(available-needed)//2)
-    for idx,(lines,ch) in enumerate(zip(wrapped,card_heights)):
-        d.rounded_rectangle((panel_x,cy,panel_x+panel_w,cy+ch),radius=25,fill=(250,249,243))
-        d.rounded_rectangle((panel_x,cy+18,panel_x+10,cy+ch-18),radius=5,fill=accent)
-        block_h=len(lines)*line_h
-        ty=cy+(ch-block_h)//2
-        for line in lines:
-            draw_bn(d,(text_x,ty),line,bf,(24,48,55))
-            ty+=line_h
-        cy+=ch+gap
 
-    # Footer is compact and aligned; no unsupported symbols.
-    d.rounded_rectangle((150,1210,930,1280),radius=22,fill=(248,246,237))
-    draw_bn(d,(540,1245),"সঠিক তথ্য, সহজ জীবন",font(31,True),(8,65,49),anchor="mm")
+    # Four different information treatments; same readable type scale and spacing.
+    if variant==0:
+        # Editorial stack: separate ivory fact cards.
+        for lines,ch in zip(wrapped,card_heights):
+            d.rounded_rectangle((76,cy,1004,cy+ch),radius=25,fill=cream)
+            d.rounded_rectangle((76,cy+18,88,cy+ch-18),radius=5,fill=red)
+            ty=cy+(ch-len(lines)*line_h)//2
+            for line in lines:
+                draw_bn(d,(130,ty),line,bf,dark); ty+=line_h
+            cy+=ch+gap
+    elif variant==1:
+        # Single editorial panel with dividers, like a compact magazine explainer.
+        panel_h=needed+34
+        d.rounded_rectangle((76,cy-17,1004,cy-17+panel_h),radius=30,fill=cream)
+        d.rounded_rectangle((76,cy-17,1004,cy+8),radius=12,fill=red)
+        for i,(lines,ch) in enumerate(zip(wrapped,card_heights)):
+            ty=cy+(ch-len(lines)*line_h)//2
+            for line in lines:
+                draw_bn(d,(132,ty),line,bf,dark); ty+=line_h
+            cy+=ch+gap
+            if i<len(wrapped)-1:
+                d.line((132,cy-gap//2,948,cy-gap//2),fill=(218,220,207),width=2)
+    elif variant==2:
+        # Light paper layout on a pale background, with alternating red/green markers.
+        for i,(lines,ch) in enumerate(zip(wrapped,card_heights)):
+            d.rounded_rectangle((76,cy,1004,cy+ch),radius=18,fill=cream,outline=(213,218,205),width=2)
+            marker=red if i%2==0 else (28,112,78)
+            d.ellipse((108,cy+ch//2-12,132,cy+ch//2+12),fill=marker)
+            ty=cy+(ch-len(lines)*line_h)//2
+            for line in lines:
+                draw_bn(d,(160,ty),line,bf,dark); ty+=line_h
+            cy+=ch+gap
+    else:
+        # Dark feature panel with warm inset cards and a strong left accent.
+        panel_h=needed+36
+        d.rounded_rectangle((76,cy-18,1004,cy-18+panel_h),radius=30,fill=(7,55,43),outline=(64,133,99),width=2)
+        for i,(lines,ch) in enumerate(zip(wrapped,card_heights)):
+            d.rounded_rectangle((104,cy,976,cy+ch),radius=20,fill=ivory)
+            d.rounded_rectangle((104,cy+16,115,cy+ch-16),radius=5,fill=red if i%2==0 else gold)
+            ty=cy+(ch-len(lines)*line_h)//2
+            for line in lines:
+                draw_bn(d,(150,ty),line,bf,dark); ty+=line_h
+            cy+=ch+gap
+
+    # Fixed brand tagline on every image.
+    footer_fill=dark if variant==2 else ivory
+    footer_text=ivory if variant==2 else dark
+    d.rounded_rectangle((150,1210,930,1280),radius=22,fill=footer_fill)
+    draw_bn(d,(540,1245),"সঠিক তথ্য, সহজ জীবন",font(31,True),footer_text,anchor="mm")
     return im
 
 
