@@ -64,6 +64,18 @@ def values(ws):
 def update_row(ws,row,record,headers):
     ws.update(range_name=f"A{row}:{gspread.utils.rowcol_to_a1(row,len(headers))}",values=[[record.get(h,"") for h in headers]],value_input_option="USER_ENTERED")
 
+def avoid_reel_windows(candidate):
+    """Keep image posts clear of the two expected Reel windows plus 30m buffer."""
+    while True:
+        local=candidate.astimezone(BD_TZ)
+        minute_of_day=local.hour*60+local.minute
+        if 9*60+30 <= minute_of_day < 12*60+30:
+            local=local.replace(hour=12,minute=30,second=0,microsecond=0)
+        elif 18*60+30 <= minute_of_day < 21*60+30:
+            local=local.replace(hour=21,minute=30,second=0,microsecond=0)
+        else:
+            return local.astimezone(timezone.utc)
+
 def plan_approved_queue(q,reg):
     """Recalculate approved tasks into one 24-hour, Bangladesh-time-aware queue."""
     rows=values(q)
@@ -83,6 +95,7 @@ def plan_approved_queue(q,reg):
     approved.sort(key=lambda x:(x[0],x[1],x[2]))
     for preferred,reel_at,image_no,row_no,item in approved:
         scheduled=preferred if cursor is None or preferred>cursor else cursor
+        scheduled=avoid_reel_windows(scheduled)
         item["Scheduled At UTC"]=scheduled.astimezone(timezone.utc).isoformat()
         update_row(q,row_no,item,QH)
         cursor=scheduled+MIN_IMAGE_GAP
