@@ -18,7 +18,7 @@ API="https://graph.facebook.com/v21.0"
 ACTIVATION_UTC=datetime(2026,12,16,4,1,tzinfo=timezone.utc)
 QUEUE="Image_Queue"
 REGISTRY="Image_Publication_Registry"
-QH=["Task ID","Source Row","Post ID","Post Title","Voiceover Script","Post URL","Reel Published At","Image Number","Scheduled At UTC","Status","Image SHA256","Facebook Photo ID","Facebook Post ID","Caption","Attempt Count","Last Error","Card JSON","Telegram Message ID","Preview Sent At UTC","Facebook Reel URL"]
+QH=["Task ID","Source Row","Post ID","Post Title","Voiceover Script","Post URL","Reel Published At","Image Number","Scheduled At UTC","Status","Image SHA256","Facebook Photo ID","Facebook Post ID","Caption","Attempt Count","Last Error","Card JSON","Telegram Message ID","Preview Sent At UTC","Facebook Reel URL","Image Release ID","Image Release Tag","Image Release Status"]
 RH=["Image SHA256","Task ID","Source Row","Image Number","Facebook Post ID","Published At UTC","Duplicate Check"]
 SCOPES=["https://www.googleapis.com/auth/spreadsheets","https://www.googleapis.com/auth/drive"]
 
@@ -366,6 +366,70 @@ def add_first_comment(post_id,url):
       "message":f"বিস্তারিত গাইডটি পড়ুন: {url}","access_token":FB_TOKEN},timeout=45)
     r.raise_for_status()
 
+def github_headers():
+    token=os.environ.get("GITHUB_TOKEN","").strip()
+    if not token: raise RuntimeError("GITHUB_TOKEN missing; cannot store image files in GitHub Releases")
+    return {"Authorization":f"Bearer {token}","Accept":"application/vnd.github+json",
+            "X-GitHub-Api-Version":"2022-11-28"}
+
+def create_or_resume_image_release(task_base,title,images):
+    """Store all four JPGs in one Release for this Reel; resume missing assets safely."""
+    repo=os.environ.get("GITHUB_REPOSITORY","").strip()
+    if not repo or "/" not in repo: raise RuntimeError("GITHUB_REPOSITORY missing or invalid")
+    tag="image-reel-"+re.sub(r"[^A-Za-z0-9._-]+","-",task_base).strip("-")
+    base=f"https://api.github.com/repos/{repo}"
+    headers=github_headers()
+    lookup=requests.get(f"{base}/releases/tags/{tag}",headers=headers,timeout=45)
+    if lookup.status_code==404:
+        created=requests.post(f"{base}/releases",headers=headers,json={
+            "tag_name":tag,"name":f"Home BD Info Images - {title[:80]}",
+            "body":"Four Facebook image posts generated for one published Reel.",
+            "draft":False,"prerelease":False},timeout=60)
+        created.raise_for_status()
+        release=created.json()
+    else:
+        lookup.raise_for_status()
+        release=lookup.json()
+    release_id=str(release["id"])
+    upload_url=release["upload_url"].split("{",1)[0]
+    existing={a.get("name") for a in release.get("assets",[])}
+    for number,image in enumerate(images,1):
+        name=f"image_{number}.jpg"
+        if name in existing: continue
+        buf=io.BytesIO()
+        image.save(buf,format="JPEG",quality=91,optimize=True)
+        upload=requests.post(upload_url,params={"name":name},
+            headers={**headers,"Content-Type":"image/jpeg"},
+            data=buf.getvalue(),timeout=120)
+        upload.raise_for_status()
+        print(f"Uploaded {name} to GitHub Release {release_id}")
+    return release_id,tag
+
+def cleanup_completed_image_releases(q):
+    """Delete a Reel's image Release only after all four Facebook posts are confirmed PUBLISHED."""
+    rows=values(q)
+    groups={}
+    for row_no,item in enumerate(rows,start=2):
+        rid=str(item.get("Image Release ID","")).strip()
+        if not rid or item.get("Image Release Status")=="DELETED": continue
+        key=(rid,str(item.get("Source Row","")),str(item.get("Post ID","")))
+        groups.setdefault(key,[]).append((row_no,item))
+    headers=github_headers()
+    repo=os.environ.get("GITHUB_REPOSITORY","").strip()
+    for (release_id,source_row,post_id),entries in groups.items():
+        if len(entries)!=4: continue
+        if {str(x.get("Image Number","")) for _,x in entries}!={"1","2","3","4"}: continue
+        if not all(x.get("Status")=="PUBLISHED" for _,x in entries): continue
+        response=requests.delete(f"https://api.github.com/repos/{repo}/releases/{release_id}",
+                                 headers=headers,timeout=45)
+        if response.status_code not in (204,404):
+            response.raise_for_status()
+        for row_no,item in entries:
+            item["Image Release Status"]="DELETED"
+            item["Last Error"]=""
+            update_row(q,row_no,item,QH)
+        print(f"Deleted image Release {release_id}; all four Facebook posts are PUBLISHED.")
+
 def main():
     ss=connect(); src=ss.worksheet("Shorts_Queue")
     q=ensure_ws(ss,QUEUE,QH); reg=ensure_ws(ss,REGISTRY,RH)
@@ -390,19 +454,22 @@ def main():
         article=article_text(url)
         cards=generate_cards(title,script,article)
         now=utcnow()
-        for n,card in enumerate(cards,1):
+        rendered=[render(card,n) for n,card in enumerate(cards,1)]
+        # One Release contains all four images. No Release is deleted until all four
+        # corresponding Facebook photo posts have reached PUBLISHED.
+        release_id,release_tag=create_or_resume_image_release(task_base,title,rendered)
+        for n,(card,image) in enumerate(zip(cards,rendered),1):
             task=f"{task_base}-{n}"
             caption=str(card.get("caption") or title).strip()+"\n\n#HomeBDInfo"
             schedule=published+timedelta(hours=IMAGE_OFFSETS_HOURS[n-1])
-            image=render(card,n)
             card_json=json.dumps(card,ensure_ascii=False)
             queue_row=len(q.get_all_values())+1
-            q.append_row([task,idx,post_id,title,script,url,published.isoformat(),n,schedule.isoformat(),"PENDING_APPROVAL","","","",caption,0,"",card_json,"","",reel_url],value_input_option="USER_ENTERED")
+            q.append_row([task,idx,post_id,title,script,url,published.isoformat(),n,schedule.isoformat(),"PENDING_APPROVAL","","","",caption,0,"",card_json,"","",reel_url,release_id,release_tag,"STORED"],value_input_option="USER_ENTERED")
             message_id=telegram_preview(image,task,title,queue_row)
             q.update_cell(queue_row,18,message_id)
             q.update_cell(queue_row,19,utcnow().isoformat())
             known.add(task)
-        print(f"Enqueued four image posts for Shorts row {idx}")
+        print(f"Enqueued four image posts for Shorts row {idx}; Release {release_id} stores all JPGs.")
     # Recover any Telegram preview interrupted by a transient API failure.
     recover_missing_previews(q)
     # Schedule all approved images together, balancing both daily Reels.
@@ -473,6 +540,9 @@ def main():
             print("Publish needs manual verification; will not blindly retry:",e)
         update_row(q,offset,item,QH)
         break
+    # Cleanup is checked on every run. A Release remains untouched unless all four
+    # image rows for that Reel are successfully marked PUBLISHED.
+    cleanup_completed_image_releases(q)
 
 if __name__=="__main__":
     main()
