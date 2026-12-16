@@ -1857,58 +1857,73 @@ function setupImageAutomationSheets() {
 function handleImageApprovalCallback_(callbackQuery, action, rowNumber) {
   const message = callbackQuery.message;
   const chatId = String(message.chat.id);
+
+  // Acknowledge the Telegram button immediately, before Sheets/Lock operations.
+  // Telegram shows a spinner until answerCallbackQuery is received.
+  try {
+    answerCallbackQuery_(callbackQuery.id,
+      action === "APPROVE" ? "অনুমোদনের অনুরোধ গ্রহণ করা হয়েছে।" :
+      action === "REGENERATE" ? "নতুন ছবি তৈরির অনুরোধ গ্রহণ করা হয়েছে।" :
+      "বাতিলের অনুরোধ গ্রহণ করা হয়েছে।");
+  } catch (ackError) {
+    Logger.log("Image callback acknowledgement failed: " + ackError.message);
+  }
+
   if (chatId !== getProperty_("TELEGRAM_CHAT_ID")) {
-    try { answerCallbackQuery_(callbackQuery.id, "অনুমতি নেই।"); } catch (e) {}
+    sendTelegramMessage_(chatId, "এই বাটন ব্যবহারের অনুমতি নেই।");
     return;
   }
+
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) {
-    try { answerCallbackQuery_(callbackQuery.id, "একটু পরে চেষ্টা করুন।"); } catch (e) {}
+    sendTelegramMessage_(chatId, "ছবির Queue এখন ব্যস্ত। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।");
     return;
   }
+
   try {
     const sheet = getSpreadsheet_().getSheetByName("Image_Queue");
-    if (!sheet || rowNumber < 2 || rowNumber > sheet.getLastRow()) throw new Error("Image task পাওয়া যায়নি।");
+    if (!sheet || rowNumber < 2 || rowNumber > sheet.getLastRow()) {
+      throw new Error("Image task পাওয়া যায়নি।");
+    }
     const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(String);
     const map = {};
     headers.forEach((h, i) => { map[h] = i + 1; });
+    if (!map["Status"]) throw new Error("Image_Queue-তে Status কলাম পাওয়া যায়নি।");
+
     const status = String(sheet.getRange(rowNumber, map["Status"]).getValue() || "");
     if (status !== "PENDING_APPROVAL") {
-      answerCallbackQuery_(callbackQuery.id, "এই ছবিটি ইতিমধ্যে প্রসেস হয়েছে।");
+      sendTelegramMessage_(chatId, "এই ছবিটি ইতিমধ্যে প্রসেস হয়েছে। বর্তমান Status: " + status);
       return;
     }
+
     const next = action === "APPROVE" ? "APPROVED" :
       action === "REGENERATE" ? "REGENERATE_REQUESTED" : "REJECTED";
     sheet.getRange(rowNumber, map["Status"]).setValue(next);
 
-    // A regenerate tap should start the isolated image worker immediately.
-    // The 15-minute schedule remains the fallback if dispatch is temporarily unavailable.
-    let regenerateDispatchOk = true;
-    if (action === "REGENERATE") {
+    // Trigger the isolated worker after approval so it can re-check the due queue.
+    // The worker publishes only approved items whose scheduled time has arrived.
+    let workerStarted = false;
+    if (action === "APPROVE" || action === "REGENERATE") {
       try {
-        triggerGitHubWorkflow_("facebook_image_posts.yml");
+        workerStarted = triggerGitHubWorkflow_("facebook_image_posts.yml");
       } catch (dispatchError) {
-        regenerateDispatchOk = false;
-        Logger.log("Image regenerate dispatch failed; scheduled worker will retry: " + dispatchError.message);
+        Logger.log("Image worker dispatch failed; scheduled workflow remains fallback: " + dispatchError.message);
       }
     }
 
-    answerCallbackQuery_(callbackQuery.id,
-      action === "APPROVE" ? "ছবি অনুমোদিত হয়েছে।" :
-      action === "REGENERATE" ? (regenerateDispatchOk ?
-        "নতুন ছবি তৈরির কাজ শুরু করার নির্দেশ পাঠানো হয়েছে।" :
-        "অনুরোধ Queue-তে আছে; স্বয়ংক্রিয় Worker আবার চেষ্টা করবে।") :
-      "ছবি বাতিল হয়েছে।");
     editTelegramReplyMarkup_(chatId, message.message_id, { inline_keyboard: [] });
     const labels = {
-      APPROVED: "✅ অনুমোদিত — নির্ধারিত সময়ে Facebook-এ প্রকাশ হবে।",
+      APPROVED: workerStarted ?
+        "✅ অনুমোদিত — Queue আপডেট হয়েছে; নির্ধারিত সময়ে প্রকাশ হবে।" :
+        "✅ অনুমোদিত — Queue-তে সংরক্ষিত; নির্ধারিত Scheduler প্রকাশ করবে।",
       REGENERATE_REQUESTED: "🔄 নতুন ছবি তৈরির অনুরোধ নেওয়া হয়েছে।",
       REJECTED: "❌ ছবিটি বাতিল করা হয়েছে।"
     };
     editTelegramMessageCaption_(chatId, message.message_id,
-      String(message.caption || "Home BD Info Image") + "\\n\\n" + labels[next]);
+      String(message.caption || "Home BD Info Image") + "\n\n" + labels[next]);
   } catch (err) {
-    try { answerCallbackQuery_(callbackQuery.id, "ত্রুটি: " + err.message); } catch (e) {}
+    Logger.log("Image approval callback error: " + err.stack);
+    sendTelegramMessage_(chatId, "ছবির অনুরোধ প্রসেস করা যায়নি: " + err.message);
   } finally {
     lock.releaseLock();
   }
