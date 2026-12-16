@@ -18,7 +18,7 @@ API="https://graph.facebook.com/v21.0"
 ACTIVATION_UTC=datetime(2026,12,16,4,1,tzinfo=timezone.utc)
 QUEUE="Image_Queue"
 REGISTRY="Image_Publication_Registry"
-QH=["Task ID","Source Row","Post ID","Post Title","Voiceover Script","Post URL","Facebook Reel URL","Reel Published At","Image Number","Scheduled At UTC","Status","Image SHA256","Facebook Photo ID","Facebook Post ID","Caption","Attempt Count","Last Error","Card JSON","Telegram Message ID","Preview Sent At UTC"]
+QH=["Task ID","Source Row","Post ID","Post Title","Voiceover Script","Post URL","Reel Published At","Image Number","Scheduled At UTC","Status","Image SHA256","Facebook Photo ID","Facebook Post ID","Caption","Attempt Count","Last Error","Card JSON","Telegram Message ID","Preview Sent At UTC","Facebook Reel URL"]
 RH=["Image SHA256","Task ID","Source Row","Image Number","Facebook Post ID","Published At UTC","Duplicate Check"]
 SCOPES=["https://www.googleapis.com/auth/spreadsheets","https://www.googleapis.com/auth/drive"]
 
@@ -64,7 +64,7 @@ def values(ws):
 def update_row(ws,row,record,headers):
     ws.update(range_name=f"A{row}:{gspread.utils.rowcol_to_a1(row,len(headers))}",values=[[record.get(h,"") for h in headers]],value_input_option="USER_ENTERED")
 
-def plan_approved_queue(q):
+def plan_approved_queue(q,reg):
     """Recalculate approved tasks into one 24-hour, Bangladesh-time-aware queue."""
     rows=values(q)
     # Registry provides actual completed-publication times.
@@ -251,7 +251,7 @@ def main():
             image=render(card,n)
             card_json=json.dumps(card,ensure_ascii=False)
             queue_row=len(q.get_all_values())+1
-            q.append_row([task,idx,post_id,title,script,url,reel_url,published.isoformat(),n,schedule.isoformat(),"PENDING_APPROVAL","","","",caption,0,"",card_json,"",""],value_input_option="USER_ENTERED")
+            q.append_row([task,idx,post_id,title,script,url,published.isoformat(),n,schedule.isoformat(),"PENDING_APPROVAL","","","",caption,0,"",card_json,"","",reel_url],value_input_option="USER_ENTERED")
             message_id=telegram_preview(image,task,title,queue_row)
             q.update_cell(queue_row,18,message_id)
             q.update_cell(queue_row,19,utcnow().isoformat())
@@ -260,7 +260,7 @@ def main():
     # Recover any Telegram preview interrupted by a transient API failure.
     recover_missing_previews(q)
     # Schedule all approved images together, balancing both daily Reels.
-    plan_approved_queue(q)
+    plan_approved_queue(q,reg)
     # Process at most one due task per run, avoiding bursts and overlapping workflow jobs.
     qrows=values(q); registered={str(x.get("Image SHA256","")) for x in values(reg)}
     for offset,item in enumerate(qrows,start=2):
