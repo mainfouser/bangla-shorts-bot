@@ -158,39 +158,108 @@ def draw_bn(draw,xy,txt,f,fill,anchor=None):
     try: draw.text(xy,txt,font=f,fill=fill,anchor=anchor,direction="ltr",language="bn")
     except Exception: draw.text(xy,txt,font=f,fill=fill,anchor=anchor)
 
+def _wrap_bn(draw,text,f,max_width):
+    words=str(text or "").split()
+    lines=[]; current=""
+    for word in words:
+        trial=(current+" "+word).strip()
+        try:
+            width=draw.textbbox((0,0),trial,font=f,direction="ltr",language="bn")[2]
+        except Exception:
+            width=draw.textbbox((0,0),trial,font=f)[2]
+        if width>max_width and current:
+            lines.append(current); current=word
+        else:
+            current=trial
+    if current: lines.append(current)
+    return lines
+
 def render(card,number,logo_path="logo.png"):
+    """Render a polished Bengali infographic using vector decoration, not glyph icons."""
     W,H=1080,1350
-    palettes=[((9,35,54),(16,92,78)),((20,35,62),(115,48,38)),((12,52,61),(90,71,24)),((31,35,62),(71,43,91))]
-    top,bottom=palettes[(number-1)%len(palettes)]
+    palettes=[
+        ((7,35,51),(10,91,75),(244,184,48)),
+        ((17,37,63),(72,43,54),(242,177,63)),
+        ((8,53,61),(52,82,45),(238,190,70)),
+        ((31,35,65),(68,43,91),(240,184,75))
+    ]
+    top,bottom,accent=palettes[(int(number)-1)%len(palettes)]
     im=Image.new("RGB",(W,H),top); px=im.load()
     for y in range(H):
-        t=y/H
+        t=y/(H-1)
         col=tuple(int(top[i]*(1-t)+bottom[i]*t) for i in range(3))
         for x in range(W): px[x,y]=col
     d=ImageDraw.Draw(im)
-    d.rounded_rectangle((55,65,1025,1285),radius=42,outline=(241,190,66),width=5)
-    d.rounded_rectangle((85,100,995,190),radius=25,fill=(248,190,52))
+
+    # Quiet geometric background details.
+    d.ellipse((820,-170,1190,200),outline=tuple(min(255,c+18) for c in accent),width=5)
+    d.ellipse((-170,1000,180,1330),outline=(42,112,98),width=5)
+    d.rounded_rectangle((42,42,1038,1308),radius=46,outline=accent,width=4)
+
+    # Brand header: no emoji or unsupported Unicode symbols.
+    d.rounded_rectangle((78,78,1002,190),radius=28,fill=(249,193,59))
+    logo_ok=False
     if os.path.exists(logo_path):
         try:
-            logo=Image.open(logo_path).convert("RGBA"); logo.thumbnail((64,64))
-            im.paste(logo,(110,112),logo); d=ImageDraw.Draw(im)
-        except Exception: pass
-    draw_bn(d,(195,125),"HOME BD INFO",font(36,True),(8,30,46))
+            logo=Image.open(logo_path).convert("RGBA")
+            logo.thumbnail((76,76))
+            im.paste(logo,(105,96),logo)
+            d=ImageDraw.Draw(im); logo_ok=True
+        except Exception:
+            logo_ok=False
+    if not logo_ok:
+        d.ellipse((104,95,180,171),fill=(8,74,65))
+        d.line((123,133,142,115,161,133),fill=(255,255,255),width=6)
+        d.rectangle((128,132,156,157),outline=(255,255,255),width=5)
+    draw_bn(d,(205,135),"HOME BD INFO",font(39,True),(8,38,48),anchor="lm")
+    d.rounded_rectangle((785,105,970,163),radius=18,fill=(8,67,61))
+    draw_bn(d,(877,134),f"কার্ড {int(number)} / ৪",font(24,True),(255,255,255),anchor="mm")
+
     heading=str(card.get("heading","গুরুত্বপূর্ণ তথ্য")).strip()
     body=str(card.get("body","")).strip()
-    draw_bn(d,(120,270),heading,font(62,True),(255,218,120))
-    # Wrap by words and render Bengali lines with generous spacing.
-    f=font(43); words=body.split(); lines=[]; cur=""
-    for word in words:
-        test=(cur+" "+word).strip()
-        if len(test)>30 and cur: lines.append(cur); cur=word
-        else: cur=test
-    if cur: lines.append(cur)
-    y=430
-    for line in lines[:10]:
-        draw_bn(d,(125,y),line,f,(255,255,255)); y+=78
-    d.rounded_rectangle((120,1110,960,1205),radius=24,fill=(248,190,52))
-    draw_bn(d,(540,1157),"তথ্য জানুন • সচেতন থাকুন",font(32,True),(8,30,46),anchor="mm")
+    # Short eyebrow label gives the headline a clear hierarchy.
+    draw_bn(d,(105,255),"জেনে নিন",font(27,True),accent)
+    hf=font(59,True)
+    hlines=_wrap_bn(d,heading,hf,865)
+    if len(hlines)>2:
+        hf=font(51,True); hlines=_wrap_bn(d,heading,hf,865)
+    y=315
+    for line in hlines[:2]:
+        draw_bn(d,(105,y),line,hf,(255,225,151)); y+=78
+    d.rounded_rectangle((105,y+5,250,y+13),radius=4,fill=accent)
+
+    # Separate information into readable blocks. Bullets are drawn as circles,
+    # avoiding missing-glyph squares from Unicode icon characters.
+    panel_top=y+55
+    d.rounded_rectangle((78,panel_top,1002,1080),radius=34,fill=(246,248,243))
+    sentences=[s.strip() for s in re.split(r"(?<=[।!?])\\s+",body) if s.strip()]
+    if not sentences: sentences=[body or "বিস্তারিত তথ্য শিগগিরই জানানো হবে।"]
+    if len(sentences)>3:
+        sentences=[" ".join(sentences[:2])]+sentences[2:3]
+    available=1080-panel_top-55
+    base_size=43 if len(sentences)<=2 else 39
+    bf=font(base_size,False)
+    wrapped=[_wrap_bn(d,s,bf,760) for s in sentences]
+    total=sum(max(1,len(lines))*62+26 for lines in wrapped)
+    if total>available:
+        bf=font(36,False)
+        wrapped=[_wrap_bn(d,s,bf,760) for s in sentences]
+        total=sum(max(1,len(lines))*54+22 for lines in wrapped)
+    gap=max(18,(available-total)//max(1,len(sentences)+1))
+    line_height=62 if base_size==43 else 54
+    cy=panel_top+gap
+    for lines in wrapped:
+        d.ellipse((125,cy+17,145,cy+37),fill=accent)
+        for line in lines:
+            draw_bn(d,(170,cy),line,bf,(24,48,55))
+            cy+=line_height
+        cy+=22
+
+    # Footer slogan uses plain Bengali text; separator is a drawn line, not a font glyph.
+    d.rounded_rectangle((120,1150,960,1240),radius=25,fill=(249,193,59))
+    draw_bn(d,(540,1184),"তথ্য জানুন",font(31,True),(8,38,48),anchor="mm")
+    d.line((540,1200,540,1220),fill=(8,80,70),width=3)
+    draw_bn(d,(540,1224),"সচেতন থাকুন",font(27,True),(8,38,48),anchor="mm")
     return im
 
 
