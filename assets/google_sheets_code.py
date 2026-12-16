@@ -1285,7 +1285,7 @@ function handleApprovalCallback_(callbackQuery) {
     return;
   }
 
-  const imageMatch = data.match(/^IMG_(APPROVE|REGENERATE|REJECT)_(\d+)$/);
+  const imageMatch = data.match(/^IMG_(APPROVE|REGENERATE|REJECT|PUBLISHNOW|PUBLISHNOW_CONFIRM)_(\d+)$/);
   if (imageMatch) {
     handleImageApprovalCallback_(callbackQuery, imageMatch[1], Number(imageMatch[2]));
     return;
@@ -1857,39 +1857,44 @@ function setupImageAutomationSheets() {
 function handleImageApprovalCallback_(callbackQuery, action, rowNumber) {
   const message = callbackQuery.message;
   const chatId = String(message.chat.id);
-
-  // Acknowledge the Telegram button immediately, before Sheets/Lock operations.
-  // Telegram shows a spinner until answerCallbackQuery is received.
   try {
     answerCallbackQuery_(callbackQuery.id,
+      action === "PUBLISHNOW" ? "তাৎক্ষণিক প্রকাশ নিশ্চিত করবেন?" :
+      action === "PUBLISHNOW_CONFIRM" ? "তাৎক্ষণিক প্রকাশের নির্দেশ গ্রহণ করা হয়েছে।" :
       action === "APPROVE" ? "অনুমোদনের অনুরোধ গ্রহণ করা হয়েছে।" :
       action === "REGENERATE" ? "নতুন ছবি তৈরির অনুরোধ গ্রহণ করা হয়েছে।" :
       "বাতিলের অনুরোধ গ্রহণ করা হয়েছে।");
-  } catch (ackError) {
-    Logger.log("Image callback acknowledgement failed: " + ackError.message);
-  }
+  } catch (e) { Logger.log("Callback acknowledgement: " + e.message); }
 
   if (chatId !== getProperty_("TELEGRAM_CHAT_ID")) {
     sendTelegramMessage_(chatId, "এই বাটন ব্যবহারের অনুমতি নেই।");
     return;
   }
 
+  // Require a second explicit tap before immediate publication.
+  if (action === "PUBLISHNOW") {
+    editTelegramReplyMarkup_(chatId, message.message_id, {
+      inline_keyboard: [
+        [{ text: "⚡ হ্যাঁ, এখনই প্রকাশ করুন", callback_data: "IMG_PUBLISHNOW_CONFIRM_" + rowNumber }],
+        [{ text: "↩️ ফিরে যান", callback_data: "IMG_APPROVE_" + rowNumber }]
+      ]
+    });
+    return;
+  }
+
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) {
-    sendTelegramMessage_(chatId, "ছবির Queue এখন ব্যস্ত। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।");
+    sendTelegramMessage_(chatId, "ছবির Queue এখন ব্যস্ত। কিছুক্ষণ পর আবার চেষ্টা করুন।");
     return;
   }
 
   try {
     const sheet = getSpreadsheet_().getSheetByName("Image_Queue");
-    if (!sheet || rowNumber < 2 || rowNumber > sheet.getLastRow()) {
-      throw new Error("Image task পাওয়া যায়নি।");
-    }
+    if (!sheet || rowNumber < 2 || rowNumber > sheet.getLastRow()) throw new Error("Image task পাওয়া যায়নি।");
     const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(String);
     const map = {};
     headers.forEach((h, i) => { map[h] = i + 1; });
     if (!map["Status"]) throw new Error("Image_Queue-তে Status কলাম পাওয়া যায়নি।");
-
     const status = String(sheet.getRange(rowNumber, map["Status"]).getValue() || "");
     if (status !== "PENDING_APPROVAL") {
       sendTelegramMessage_(chatId, "এই ছবিটি ইতিমধ্যে প্রসেস হয়েছে। বর্তমান Status: " + status);
@@ -1897,25 +1902,20 @@ function handleImageApprovalCallback_(callbackQuery, action, rowNumber) {
     }
 
     const next = action === "APPROVE" ? "APPROVED" :
+      action === "PUBLISHNOW_CONFIRM" ? "PUBLISH_NOW" :
       action === "REGENERATE" ? "REGENERATE_REQUESTED" : "REJECTED";
     sheet.getRange(rowNumber, map["Status"]).setValue(next);
 
-    // Trigger the isolated worker after approval so it can re-check the due queue.
-    // The worker publishes only approved items whose scheduled time has arrived.
     let workerStarted = false;
-    if (action === "APPROVE" || action === "REGENERATE") {
-      try {
-        workerStarted = triggerGitHubWorkflow_("facebook_image_posts.yml");
-      } catch (dispatchError) {
-        Logger.log("Image worker dispatch failed; scheduled workflow remains fallback: " + dispatchError.message);
-      }
+    if (action === "APPROVE" || action === "PUBLISHNOW_CONFIRM" || action === "REGENERATE") {
+      try { workerStarted = triggerGitHubWorkflow_("facebook_image_posts.yml"); }
+      catch (e) { Logger.log("Image worker dispatch failed; scheduled workflow remains fallback: " + e.message); }
     }
 
     editTelegramReplyMarkup_(chatId, message.message_id, { inline_keyboard: [] });
     const labels = {
-      APPROVED: workerStarted ?
-        "✅ অনুমোদিত — Queue আপডেট হয়েছে; নির্ধারিত সময়ে প্রকাশ হবে।" :
-        "✅ অনুমোদিত — Queue-তে সংরক্ষিত; নির্ধারিত Scheduler প্রকাশ করবে।",
+      APPROVED: workerStarted ? "✅ অনুমোদিত — নির্ধারিত সময়ে Queue থেকে প্রকাশ হবে।" : "✅ অনুমোদিত — Queue-তে আছে; Scheduler প্রকাশ করবে।",
+      PUBLISH_NOW: workerStarted ? "⚡ তাৎক্ষণিক প্রকাশের নির্দেশ পাঠানো হয়েছে।" : "⚡ তাৎক্ষণিক প্রকাশ Queue-তে রাখা হয়েছে; Worker আবার চেষ্টা করবে।",
       REGENERATE_REQUESTED: "🔄 নতুন ছবি তৈরির অনুরোধ নেওয়া হয়েছে।",
       REJECTED: "❌ ছবিটি বাতিল করা হয়েছে।"
     };
