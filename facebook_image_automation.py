@@ -257,9 +257,9 @@ def render(card,number,logo_path="logo.png"):
 
     # Footer slogan uses plain Bengali text; separator is a drawn line, not a font glyph.
     d.rounded_rectangle((120,1150,960,1240),radius=25,fill=(249,193,59))
-    draw_bn(d,(540,1184),"তথ্য জানুন",font(31,True),(8,38,48),anchor="mm")
-    d.line((540,1200,540,1220),fill=(8,80,70),width=3)
-    draw_bn(d,(540,1224),"সচেতন থাকুন",font(27,True),(8,38,48),anchor="mm")
+    draw_bn(d,(510,1195),"তথ্য জানুন",font(30,True),(8,38,48),anchor="rm")
+    d.line((540,1172,540,1218),fill=(8,80,70),width=3)
+    draw_bn(d,(570,1195),"সচেতন থাকুন",font(30,True),(8,38,48),anchor="lm")
     return im
 
 
