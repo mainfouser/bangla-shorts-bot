@@ -343,17 +343,21 @@ def main():
                 cards=generate_cards(item.get("Post Title",""),item.get("Voiceover Script",""),article_text(item.get("Post URL","")))
                 card=cards[int(item.get("Image Number") or 1)-1]
                 image=render(card,int(item.get("Image Number") or 1))
+                # Send the replacement preview before marking it pending approval.
+                # If Telegram fails, keep REGENERATE_REQUESTED so the next run retries.
+                message_id=telegram_preview(image,item.get("Task ID",""),item.get("Post Title",""),offset)
                 item["Card JSON"]=json.dumps(card,ensure_ascii=False)
                 item["Status"]="PENDING_APPROVAL"
-                update_row(q,offset,item,QH)
-                message_id=telegram_preview(image,item.get("Task ID",""),item.get("Post Title",""),offset)
                 item["Telegram Message ID"]=message_id
                 item["Preview Sent At UTC"]=utcnow().isoformat()
+                item["Last Error"]=""
                 update_row(q,offset,item,QH)
+                print("Replacement preview sent for",item.get("Task ID"))
             except Exception as e:
-                item["Status"]="PREVIEW_ERROR"
-                item["Last Error"]=str(e)[:1000]
+                item["Status"]="REGENERATE_REQUESTED"
+                item["Last Error"]="Regenerate retry: "+str(e)[:900]
                 update_row(q,offset,item,QH)
+                print("Replacement preview failed; queued for retry:",e)
             continue
         if item.get("Status")!="APPROVED": continue
         due=parse_dt(item.get("Scheduled At UTC"))
