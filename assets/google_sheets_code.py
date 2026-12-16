@@ -1880,9 +1880,25 @@ function handleImageApprovalCallback_(callbackQuery, action, rowNumber) {
     const next = action === "APPROVE" ? "APPROVED" :
       action === "REGENERATE" ? "REGENERATE_REQUESTED" : "REJECTED";
     sheet.getRange(rowNumber, map["Status"]).setValue(next);
+
+    // A regenerate tap should start the isolated image worker immediately.
+    // The 15-minute schedule remains the fallback if dispatch is temporarily unavailable.
+    let regenerateDispatchOk = true;
+    if (action === "REGENERATE") {
+      try {
+        triggerGitHubWorkflow_("facebook_image_posts.yml");
+      } catch (dispatchError) {
+        regenerateDispatchOk = false;
+        Logger.log("Image regenerate dispatch failed; scheduled worker will retry: " + dispatchError.message);
+      }
+    }
+
     answerCallbackQuery_(callbackQuery.id,
       action === "APPROVE" ? "ছবি অনুমোদিত হয়েছে।" :
-      action === "REGENERATE" ? "নতুন ছবি তৈরির অনুরোধ নেওয়া হয়েছে।" : "ছবি বাতিল হয়েছে।");
+      action === "REGENERATE" ? (regenerateDispatchOk ?
+        "নতুন ছবি তৈরির কাজ শুরু করার নির্দেশ পাঠানো হয়েছে।" :
+        "অনুরোধ Queue-তে আছে; স্বয়ংক্রিয় Worker আবার চেষ্টা করবে।") :
+      "ছবি বাতিল হয়েছে।");
     editTelegramReplyMarkup_(chatId, message.message_id, { inline_keyboard: [] });
     const labels = {
       APPROVED: "✅ অনুমোদিত — নির্ধারিত সময়ে Facebook-এ প্রকাশ হবে।",
