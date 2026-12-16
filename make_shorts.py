@@ -445,15 +445,25 @@ def create_clean_subtitle_png(text: str, is_hook: bool, out_path: str):
     img = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
 
+    # Fit every subtitle segment inside two readable lines; never silently cut text.
     font_size = 56 if is_hook else 46
     if len(text) > 38:
-        font_size = 41
+        font_size = 42
+    lines = []
+    while font_size >= 30:
+        bn_font = find_font(BENGALI_FONT_PATHS, font_size)
+        en_font = find_font(LATIN_FONT_PATHS, max(24, font_size - 4))
+        lines = wrap_text_by_pixel(draw, text, bn_font, en_font, 900)
+        if len(lines) <= 2:
+            break
+        font_size -= 3
 
-    bn_font = find_font(BENGALI_FONT_PATHS, font_size)
-    en_font = find_font(LATIN_FONT_PATHS, font_size - 4)
-    lines = wrap_text_by_pixel(draw, text, bn_font, en_font, 880)
     if len(lines) > 2:
+        # Last-resort graceful wrap for unusually long unbroken text.
+        safe_text = str(text).strip()
+        lines = wrap_text_by_pixel(draw, safe_text, bn_font, en_font, 900)
         lines = lines[:2]
+
     line_h = font_size + 18
     total_h = len(lines) * line_h
     start_y = (canvas_h - total_h) // 2
@@ -463,11 +473,12 @@ def create_clean_subtitle_png(text: str, is_hook: bool, out_path: str):
     box_x1 = min(canvas_w - 20, (canvas_w + max_line_w) // 2 + pad_x)
     box_y0 = max(10, start_y - pad_y)
     box_y1 = min(canvas_h - 10, start_y + total_h + pad_y - 8)
-    border_col = (250, 204, 21, 225) if is_hook else (255, 255, 255, 115)
+    # Home BD Info brand palette: deep green, warm white and restrained red.
+    border_col = (190, 45, 48, 235) if is_hook else (255, 255, 255, 145)
     draw.rounded_rectangle(
         [box_x0, box_y0, box_x1, box_y1],
         radius=24,
-        fill=(9, 20, 32, 220),
+        fill=(7, 42, 34, 232),
         outline=border_col,
         width=3 if is_hook else 2,
     )
@@ -475,10 +486,10 @@ def create_clean_subtitle_png(text: str, is_hook: bool, out_path: str):
         lw = measure_mixed_text_width(draw, ln, bn_font, en_font)
         lx = (canvas_w - lw) // 2
         ly = start_y + i * line_h
-        txt_fill = (250, 204, 21, 255) if (is_hook or i == 1) else (255, 255, 255, 255)
+        txt_fill = (255, 226, 190, 255) if (is_hook or i == 1) else (255, 255, 255, 255)
         render_mixed_text_line(
             draw, lx, ly, ln, bn_font, en_font,
-            fill=txt_fill, stroke_width=3, stroke_fill=(0, 0, 0, 255)
+            fill=txt_fill, stroke_width=2, stroke_fill=(0, 0, 0, 210)
         )
     img.save(out_path, "PNG")
 
@@ -869,58 +880,129 @@ def create_dynamic_topic_graphic_clip(
     try:
         card_png = os.path.join(work_dir, f"motion_card_{clip_idx}.png")
         clip_mp4 = os.path.join(work_dir, f"motion_card_{clip_idx}.mp4")
-        img = Image.new("RGBA", (VIDEO_WIDTH, VIDEO_HEIGHT), (7, 20, 34, 255))
+
+        clean_head = re.sub(r"#\\w+", "", str(headline or "")).strip()
+        points = [str(p).strip() for p in (bullet_points or []) if str(p).strip() and len(str(p).strip()) > 5][:3]
+        if not points:
+            points = ["গুরুত্বপূর্ণ তথ্যগুলো জেনে নিন"]
+
+        # Select a visual treatment from the topic, not a repeated generic card.
+        topic = clean_head.lower()
+        if any(k in topic for k in ["ব্যাংক", "টাকা", "ফি", "ঋণ", "সঞ্চয়", "কর", "আয়"]):
+            category, accent = "অর্থ ও ব্যাংকিং", (190, 45, 48, 255)
+        elif any(k in topic for k in ["স্বাস্থ্য", "চিকিৎসা", "ওষুধ", "রোগ", "খাদ্য"]):
+            category, accent = "স্বাস্থ্য তথ্য", (35, 132, 105, 255)
+        elif any(k in topic for k in ["মোবাইল", "ফেসবুক", "ইন্টারনেট", "প্রযুক্তি", "অ্যাপ", "ডিজিটাল"]):
+            category, accent = "প্রযুক্তি", (48, 105, 170, 255)
+        elif any(k in topic for k in ["পাসপোর্ট", "এনআইডি", "জন্ম", "সরকারি", "আবেদন", "সেবা", "ভূমি"]):
+            category, accent = "নাগরিক সেবা", (190, 45, 48, 255)
+        else:
+            category, accent = "জেনে রাখুন", (35, 132, 105, 255)
+
+        img = Image.new("RGBA", (VIDEO_WIDTH, VIDEO_HEIGHT), (8, 31, 28, 255))
         draw = ImageDraw.Draw(img)
 
-        for gx in range(0, VIDEO_WIDTH, 96):
-            draw.line([(gx, 0), (gx, VIDEO_HEIGHT)], fill=(255, 255, 255, 12), width=1)
-        for gy in range(0, VIDEO_HEIGHT, 96):
-            draw.line([(0, gy), (VIDEO_WIDTH, gy)], fill=(255, 255, 255, 12), width=1)
+        # Subtle editorial background with a red accent rail and soft geometric detail.
+        draw.rectangle([0, 0, 24, VIDEO_HEIGHT], fill=accent)
+        draw.ellipse([720, -180, 1240, 340], fill=(255, 255, 255, 10))
+        draw.ellipse([-240, 1390, 360, 1990], fill=(255, 255, 255, 8))
+        for gy in range(250, 1650, 150):
+            draw.line([(70, gy), (VIDEO_WIDTH - 70, gy)], fill=(255, 255, 255, 13), width=1)
 
-        badge_w, badge_h = 430, 64
-        bx0 = (VIDEO_WIDTH - badge_w) // 2
-        by0 = 230
-        draw.rounded_rectangle([bx0, by0, bx0 + badge_w, by0 + badge_h], radius=32, fill=(250, 204, 21, 255))
-        bn_badge = find_font(BENGALI_FONT_PATHS, 30)
+        # Category pill and title panel.
+        badge_font = find_font(BENGALI_FONT_PATHS, 30)
         en_badge = find_font(LATIN_FONT_PATHS, 28)
-        b_txt = "মূল তথ্য ও নির্দেশনা"
-        bw = measure_mixed_text_width(draw, b_txt, bn_badge, en_badge)
-        render_mixed_text_line(draw, (VIDEO_WIDTH - bw) // 2, by0 + 13, b_txt, bn_badge, en_badge, fill=(7, 20, 34, 255))
+        badge_w, badge_h = 330, 62
+        bx0, by0 = 78, 180
+        draw.rounded_rectangle([bx0, by0, bx0 + badge_w, by0 + badge_h], radius=28, fill=accent)
+        badge_w_text = measure_mixed_text_width(draw, category, badge_font, en_badge)
+        render_mixed_text_line(draw, bx0 + max(18, (badge_w - badge_w_text) // 2), by0 + 12,
+                               category, badge_font, en_badge, fill=(255, 255, 255, 255))
 
-        card_x0, card_y0 = 60, 330
-        card_x1, card_y1 = VIDEO_WIDTH - 60, 920
-        draw.rounded_rectangle(
-            [card_x0, card_y0, card_x1, card_y1],
-            radius=32,
-            fill=(11, 28, 45, 242),
-            outline=(250, 204, 21, 220),
-            width=3,
-        )
+        title_font_size = 50
+        title_font = find_font(BENGALI_FONT_PATHS, title_font_size)
+        title_en = find_font(LATIN_FONT_PATHS, title_font_size - 4)
+        title_lines = wrap_text_by_pixel(draw, clean_head or "গুরুত্বপূর্ণ তথ্য", title_font, title_en, 860)
+        while len(title_lines) > 2 and title_font_size > 36:
+            title_font_size -= 3
+            title_font = find_font(BENGALI_FONT_PATHS, title_font_size)
+            title_en = find_font(LATIN_FONT_PATHS, title_font_size - 4)
+            title_lines = wrap_text_by_pixel(draw, clean_head or "গুরুত্বপূর্ণ তথ্য", title_font, title_en, 860)
+        title_lines = title_lines[:2]
 
-        clean_head = re.sub(r"#\w+", "", headline).strip()
-        bn_h = find_font(BENGALI_FONT_PATHS, 46)
-        en_h = find_font(LATIN_FONT_PATHS, 42)
-        h_lines = wrap_text_by_pixel(draw, clean_head, bn_h, en_h, VIDEO_WIDTH - 190)[:2]
-        cur_y = card_y0 + 38
-        for hl in h_lines:
-            hw = measure_mixed_text_width(draw, hl, bn_h, en_h)
-            render_mixed_text_line(draw, (VIDEO_WIDTH - hw) // 2, cur_y, hl, bn_h, en_h, fill=(250, 204, 21, 255))
-            cur_y += 64
+        title_y = 300
+        for line in title_lines:
+            line_w = measure_mixed_text_width(draw, line, title_font, title_en)
+            render_mixed_text_line(draw, (VIDEO_WIDTH - line_w) // 2, title_y, line,
+                                   title_font, title_en, fill=(255, 246, 232, 255))
+            title_y += title_font_size + 24
 
-        draw.line([(card_x0 + 40, cur_y + 12), (card_x1 - 40, cur_y + 12)], fill=(255, 255, 255, 65), width=2)
-        cur_y += 38
+        # Alternate between numbered steps, checklist and fact panels.
+        layout = clip_idx % 3
+        panel_top = max(570, title_y + 90)
+        panel_bottom = 1510
+        draw.rounded_rectangle([66, panel_top, VIDEO_WIDTH - 66, panel_bottom],
+                               radius=34, fill=(13, 54, 45, 248),
+                               outline=(255, 255, 255, 48), width=2)
 
-        bn_pt = find_font(BENGALI_FONT_PATHS, 36)
-        en_pt = find_font(LATIN_FONT_PATHS, 34)
-        valid_pts = [p.strip() for p in bullet_points if len(p.strip()) > 6][:3]
-        for pt in valid_pts:
-            if cur_y > card_y1 - 80:
+        section_title = ["প্রয়োজনীয় ধাপ", "যা মনে রাখবেন", "মূল বিষয়গুলো"][layout]
+        section_font = find_font(BENGALI_FONT_PATHS, 34)
+        section_w = measure_mixed_text_width(draw, section_title, section_font, en_badge)
+        render_mixed_text_line(draw, 112, panel_top + 48, section_title,
+                               section_font, en_badge, fill=(255, 218, 180, 255))
+        draw.rounded_rectangle([112, panel_top + 108, 245, panel_top + 116],
+                               radius=4, fill=accent)
+
+        item_font_size = 34
+        item_font = find_font(BENGALI_FONT_PATHS, item_font_size)
+        item_en = find_font(LATIN_FONT_PATHS, item_font_size - 3)
+        item_y = panel_top + 170
+        available_h = panel_bottom - item_y - 60
+        slot_h = max(170, available_h // max(1, len(points)))
+
+        for idx, point in enumerate(points):
+            row_y = item_y + idx * slot_h
+            if row_y + 125 > panel_bottom - 20:
                 break
-            pt_lines = wrap_text_by_pixel(draw, f"• {pt}", bn_pt, en_pt, VIDEO_WIDTH - 200)[:2]
-            for pl in pt_lines:
-                render_mixed_text_line(draw, card_x0 + 45, cur_y, pl, bn_pt, en_pt, fill=(255, 255, 255, 245))
-                cur_y += 48
-            cur_y += 14
+            if layout == 0:
+                # Numbered step card.
+                draw.ellipse([112, row_y, 174, row_y + 62], fill=accent)
+                num_font = find_font(LATIN_FONT_PATHS, 29)
+                draw.text((133, row_y + 14), str(idx + 1), font=num_font, fill=(255, 255, 255, 255))
+                text_x = 205
+            elif layout == 1:
+                # Checklist-style row, without empty decorative circles.
+                draw.rounded_rectangle([112, row_y + 4, 158, row_y + 50], radius=12,
+                                       fill=(255, 246, 232, 255))
+                tick_font = find_font(BENGALI_FONT_PATHS, 27)
+                draw.text((121, row_y + 5), "✓", font=tick_font, fill=accent)
+                text_x = 185
+            else:
+                # Editorial fact block with a vertical accent bar.
+                draw.rounded_rectangle([112, row_y + 2, 124, row_y + 112], radius=5, fill=accent)
+                text_x = 158
+
+            max_text_w = VIDEO_WIDTH - text_x - 110
+            wrapped = wrap_text_by_pixel(draw, point, item_font, item_en, max_text_w)
+            while len(wrapped) > 2 and item_font_size > 27:
+                item_font_size -= 2
+                item_font = find_font(BENGALI_FONT_PATHS, item_font_size)
+                item_en = find_font(LATIN_FONT_PATHS, max(22, item_font_size - 3))
+                wrapped = wrap_text_by_pixel(draw, point, item_font, item_en, max_text_w)
+            for line_idx, line in enumerate(wrapped[:2]):
+                render_mixed_text_line(draw, text_x, row_y + 5 + line_idx * (item_font_size + 15),
+                                       line, item_font, item_en, fill=(255, 255, 255, 250))
+            if idx < len(points) - 1:
+                draw.line([(112, row_y + slot_h - 20), (VIDEO_WIDTH - 112, row_y + slot_h - 20)],
+                          fill=(255, 255, 255, 32), width=1)
+
+        # Consistent brand signature; avoid generic card numbering.
+        brand_font = find_font(BENGALI_FONT_PATHS, 26)
+        brand_en = find_font(LATIN_FONT_PATHS, 24)
+        brand = "সঠিক তথ্য সহজ জীবন  •  HOME BD INFO"
+        brand_w = measure_mixed_text_width(draw, brand, brand_font, brand_en)
+        render_mixed_text_line(draw, (VIDEO_WIDTH - brand_w) // 2, 1645,
+                               brand, brand_font, brand_en, fill=(255, 246, 232, 220))
 
         img.convert("RGB").save(card_png, "PNG")
         del img, draw
@@ -930,7 +1012,8 @@ def create_dynamic_topic_graphic_clip(
             os.remove(card_png)
         gc.collect()
         return clip_mp4
-    except Exception:
+    except Exception as exc:
+        print(f"Graphic generation warning (clip {clip_idx}): {exc}")
         return None
 
 
