@@ -13,7 +13,9 @@ FB_PAGE_ID=os.environ["FB_PAGE_ID"]
 FB_TOKEN=os.environ["FB_PAGE_ACCESS_TOKEN"]
 GEMINI=os.environ.get("GEMINI_API_KEY","")
 MODEL=os.environ.get("IMAGE_TEXT_MODEL","gemini-3.1-flash-lite")
-API="https://graph.facebook.com/v21.0"\n# Ignore historical Reels; only schedule posts published after this feature was activated.\nACTIVATION_UTC=datetime(2026,12,16,4,1,tzinfo=timezone.utc)
+API="https://graph.facebook.com/v21.0"
+# Ignore historical Reels; only schedule posts published after this feature was activated.
+ACTIVATION_UTC=datetime(2026,12,16,4,1,tzinfo=timezone.utc)
 QUEUE="Image_Queue"
 REGISTRY="Image_Publication_Registry"
 QH=["Task ID","Source Row","Post ID","Post Title","Voiceover Script","Post URL","Reel Published At","Image Number","Scheduled At UTC","Status","Image SHA256","Facebook Photo ID","Facebook Post ID","Caption","Attempt Count","Last Error","Card JSON","Telegram Message ID","Preview Sent At UTC"]
