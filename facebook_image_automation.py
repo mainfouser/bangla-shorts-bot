@@ -405,6 +405,27 @@ def create_or_resume_image_release(task_base,title,images):
         print(f"Uploaded {name} to GitHub Release {release_id}")
     return release_id,tag
 
+def store_image_revision(release_id,image_number,image):
+    """Add a regenerated preview as a new Release asset; never remove the prior asset."""
+    repo=os.environ.get("GITHUB_REPOSITORY","").strip()
+    headers=github_headers()
+    base=f"https://api.github.com/repos/{repo}"
+    response=requests.get(f"{base}/releases/{release_id}",headers=headers,timeout=45)
+    response.raise_for_status()
+    release=response.json()
+    buf=io.BytesIO()
+    image.save(buf,format="JPEG",quality=91,optimize=True)
+    payload=buf.getvalue()
+    digest=hashlib.sha256(payload).hexdigest()[:12]
+    name=f"image_{int(image_number)}_revision_{digest}.jpg"
+    if any(a.get("name")==name for a in release.get("assets",[])):
+        return name
+    upload=requests.post(release["upload_url"].split("{",1)[0],params={"name":name},
+        headers={**headers,"Content-Type":"image/jpeg"},data=payload,timeout=120)
+    upload.raise_for_status()
+    print(f"Stored regenerated image as {name} in Release {release_id}")
+    return name
+
 def cleanup_completed_image_releases(q):
     """Delete a Reel's image Release only after all four Facebook posts are confirmed PUBLISHED."""
     rows=values(q)
@@ -518,6 +539,10 @@ def main():
                 cards=generate_cards(item.get("Post Title",""),item.get("Voiceover Script",""),article_text(item.get("Post URL","")))
                 card=cards[int(item.get("Image Number") or 1)-1]
                 image=render(card,int(item.get("Image Number") or 1))
+                if not item.get("Image Release ID") or item.get("Image Release Status")!="STORED":
+                    raise RuntimeError("Cannot regenerate: image Release is not safely stored")
+                store_image_revision(item["Image Release ID"],int(item.get("Image Number") or 1),image)
+                # Add a new versioned Release asset; the previous asset is retained.
                 # Send the replacement preview before marking it pending approval.
                 # If Telegram fails, keep REGENERATE_REQUESTED so the next run retries.
                 message_id=telegram_preview(image,item.get("Task ID",""),item.get("Post Title",""),offset)
