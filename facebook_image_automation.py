@@ -183,11 +183,12 @@ def _wrap_bn(draw,text,f,max_width):
 def render(card,number,logo_path="logo.png"):
     """Modern Home BD Info portrait infographic; content panels size to the actual text."""
     W,H=1080,1350
+    # Consistent Home BD Info identity: deep green, restrained red accent, warm ivory.
     palettes=[
-        ((8,31,49),(9,76,68),(244,184,48)),
-        ((17,35,62),(49,48,75),(244,181,62)),
-        ((8,49,58),(40,76,54),(239,190,73)),
-        ((29,35,63),(66,42,76),(241,183,70))
+        ((8,48,39),(15,82,62),(207,73,58)),
+        ((8,48,39),(15,82,62),(207,73,58)),
+        ((8,48,39),(15,82,62),(207,73,58)),
+        ((8,48,39),(15,82,62),(207,73,58))
     ]
     top,bottom,accent=palettes[(int(number)-1)%len(palettes)]
     im=Image.new("RGB",(W,H),top); px=im.load()
@@ -203,11 +204,11 @@ def render(card,number,logo_path="logo.png"):
     d.ellipse((-160,1120,100,1380),outline=(34,112,103),width=4)
 
     # Compact brand bar. English brand uses a Latin font, not a Bengali font.
-    d.rounded_rectangle((76,72,1004,174),radius=26,fill=(249,193,59))
+    d.rounded_rectangle((76,72,1004,174),radius=26,fill=(248,246,237))
     d.ellipse((99,86,174,161),fill=(8,74,65))
     d.line((116,124,136,105,157,124),fill=(255,255,255),width=6)
     d.line((122,122,122,148,151,148,151,122),fill=(255,255,255),width=5)
-    d.rectangle((134,132,141,148),fill=(249,193,59))
+    d.rectangle((134,132,141,148),fill=(207,73,58))
     draw_bn(d,(202,123),"হোম বিডি ইনফো",font(34,True),(8,38,48),anchor="lm")
     d.text((204,151),"HOME BD INFO",font=latin_font(15,True),fill=(8,65,59),anchor="lm")
 
@@ -254,7 +255,7 @@ def render(card,number,logo_path="logo.png"):
         needed=sum(card_heights)+gap*(len(card_heights)-1)
     cy=content_top+max(0,(available-needed)//2)
     for idx,(lines,ch) in enumerate(zip(wrapped,card_heights)):
-        d.rounded_rectangle((panel_x,cy,panel_x+panel_w,cy+ch),radius=25,fill=(247,249,245))
+        d.rounded_rectangle((panel_x,cy,panel_x+panel_w,cy+ch),radius=25,fill=(250,249,243))
         d.rounded_rectangle((panel_x,cy+18,panel_x+10,cy+ch-18),radius=5,fill=accent)
         block_h=len(lines)*line_h
         ty=cy+(ch-block_h)//2
@@ -264,8 +265,8 @@ def render(card,number,logo_path="logo.png"):
         cy+=ch+gap
 
     # Footer is compact and aligned; no unsupported symbols.
-    d.rounded_rectangle((150,1210,930,1280),radius=22,fill=(249,193,59))
-    draw_bn(d,(540,1245),"তথ্য জানুন  •  সচেতন থাকুন",font(27,True),(8,38,48),anchor="mm")
+    d.rounded_rectangle((150,1210,930,1280),radius=22,fill=(248,246,237))
+    draw_bn(d,(540,1245),"সঠিক তথ্য, সহজ জীবন",font(31,True),(8,65,49),anchor="mm")
     return im
 
 
