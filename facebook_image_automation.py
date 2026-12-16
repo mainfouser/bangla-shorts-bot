@@ -440,6 +440,7 @@ def ensure_releases_for_existing_queue(q):
         if len(entries)!=4: continue
         if {str(x.get("Image Number","")) for _,x in entries}!={"1","2","3","4"}: continue
         if all(x.get("Image Release ID") for _,x in entries): continue
+        if all(x.get("Status")=="PUBLISHED" for _,x in entries): continue
         try:
             ordered=sorted(entries,key=lambda pair:int(pair[1].get("Image Number") or 0))
             cards=[json.loads(item.get("Card JSON") or "{}") for _,item in ordered]
