@@ -1778,3 +1778,63 @@ function checkTelegramUpdates() {
     }
   });
 }
+
+// ============================================================
+// FACEBOOK IMAGE AUTOMATION - SEPARATE SHEETS
+// This module is isolated; Shorts_Queue and existing functions remain unchanged.
+// ============================================================
+
+const IMAGE_QUEUE_HEADERS = [
+  "Task ID", "Source Row", "Post ID", "Post Title", "Voiceover Script",
+  "Post URL", "Reel Published At", "Image Number", "Scheduled At UTC",
+  "Status", "Image SHA256", "Facebook Photo ID", "Facebook Post ID",
+  "Caption", "Attempt Count", "Last Error"
+];
+
+const IMAGE_REGISTRY_HEADERS = [
+  "Image SHA256", "Task ID", "Source Row", "Image Number",
+  "Facebook Post ID", "Published At UTC", "Duplicate Check"
+];
+
+/**
+ * Run once from Apps Script editor if you want to create the two tabs manually.
+ * The GitHub worker also creates them automatically if they do not exist.
+ * Existing Shorts_Queue is never edited by this function.
+ */
+function setupImageAutomationSheets() {
+  const ss = getSpreadsheet_();
+  const specs = [
+    { name: "Image_Queue", headers: IMAGE_QUEUE_HEADERS, color: "#0b6b53" },
+    { name: "Image_Publication_Registry", headers: IMAGE_REGISTRY_HEADERS, color: "#8a4b08" }
+  ];
+
+  specs.forEach(spec => {
+    let sheet = ss.getSheetByName(spec.name);
+    if (!sheet) sheet = ss.insertSheet(spec.name);
+
+    const lastRow = sheet.getLastRow();
+    const lastCol = sheet.getLastColumn();
+    if (lastRow === 0 || lastCol === 0) {
+      sheet.getRange(1, 1, 1, spec.headers.length).setValues([spec.headers]);
+    } else {
+      const existing = sheet.getRange(1, 1, 1, Math.max(lastCol, spec.headers.length)).getValues()[0];
+      const mismatch = spec.headers.some((h, i) => String(existing[i] || "").trim() !== h);
+      if (mismatch) {
+        throw new Error(spec.name + " শীটের Header ভিন্ন। নিরাপত্তার জন্য বিদ্যমান ডেটা পরিবর্তন করা হয়নি।");
+      }
+    }
+
+    sheet.getRange(1, 1, 1, spec.headers.length)
+      .setFontWeight("bold")
+      .setBackground(spec.color)
+      .setFontColor("#ffffff")
+      .setHorizontalAlignment("center")
+      .setVerticalAlignment("middle")
+      .setWrap(true);
+    sheet.setFrozenRows(1);
+    sheet.setRowHeight(1, 42);
+    spec.headers.forEach((h, i) => sheet.setColumnWidth(i + 1, Math.min(300, Math.max(130, h.length * 9))));
+  });
+
+  Logger.log("Image_Queue এবং Image_Publication_Registry প্রস্তুত। Shorts_Queue অপরিবর্তিত আছে।");
+}
