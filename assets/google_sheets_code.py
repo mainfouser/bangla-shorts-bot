@@ -1794,7 +1794,8 @@ const IMAGE_QUEUE_HEADERS = [
   "Task ID", "Source Row", "Post ID", "Post Title", "Voiceover Script",
   "Post URL", "Reel Published At", "Image Number", "Scheduled At UTC",
   "Status", "Image SHA256", "Facebook Photo ID", "Facebook Post ID",
-  "Caption", "Attempt Count", "Last Error", "Card JSON", "Telegram Message ID", "Preview Sent At UTC", "Facebook Reel URL"
+  "Caption", "Attempt Count", "Last Error", "Card JSON", "Telegram Message ID", "Preview Sent At UTC", "Facebook Reel URL",
+  "Image Release ID", "Image Release Tag", "Image Release Status"
 ];
 
 const IMAGE_REGISTRY_HEADERS = [
