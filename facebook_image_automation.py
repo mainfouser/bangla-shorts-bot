@@ -16,7 +16,7 @@ MODEL=os.environ.get("IMAGE_TEXT_MODEL","gemini-3.1-flash-lite")
 API="https://graph.facebook.com/v21.0"\n# Ignore historical Reels; only schedule posts published after this feature was activated.\nACTIVATION_UTC=datetime(2026,12,16,4,1,tzinfo=timezone.utc)
 QUEUE="Image_Queue"
 REGISTRY="Image_Publication_Registry"
-QH=["Task ID","Source Row","Post ID","Post Title","Voiceover Script","Post URL","Reel Published At","Image Number","Scheduled At UTC","Status","Image SHA256","Facebook Photo ID","Facebook Post ID","Caption","Attempt Count","Last Error"]
+QH=["Task ID","Source Row","Post ID","Post Title","Voiceover Script","Post URL","Reel Published At","Image Number","Scheduled At UTC","Status","Image SHA256","Facebook Photo ID","Facebook Post ID","Caption","Attempt Count","Last Error","Card JSON","Telegram Message ID","Preview Sent At UTC"]
 RH=["Image SHA256","Task ID","Source Row","Image Number","Facebook Post ID","Published At UTC","Duplicate Check"]
 SCOPES=["https://www.googleapis.com/auth/spreadsheets","https://www.googleapis.com/auth/drive"]
 
@@ -42,7 +42,10 @@ def ensure_ws(ss,name,headers):
     except gspread.WorksheetNotFound: ws=ss.add_worksheet(title=name,rows=1000,cols=len(headers))
     first=ws.row_values(1)
     if not first: ws.append_row(headers)
-    elif first[:len(headers)]!=headers: raise RuntimeError(f"{name} header mismatch; refusing to overwrite existing columns")
+    elif first[:len(headers)]!=headers:
+        if first == headers[:len(first)]:
+            ws.update(range_name=f"A1:{gspread.utils.rowcol_to_a1(1,len(headers))}", values=[headers])
+        else: raise RuntimeError(f"{name} header mismatch; refusing to overwrite existing columns")
     return ws
 
 def values(ws):
