@@ -500,6 +500,7 @@ def main():
     plan_approved_queue(q,reg)
     # Process at most one due task per run, avoiding bursts and overlapping workflow jobs.
     qrows=values(q); registered={str(x.get("Image SHA256","")) for x in values(reg)}
+    processed_task=False
     # Immediate requests always go first; scheduled approvals are processed by due time.
     ordered=sorted(enumerate(qrows,start=2), key=lambda pair: (
         0 if pair[1].get("Status")=="PUBLISH_NOW" else
@@ -538,8 +539,7 @@ def main():
             item["Last Error"]="GitHub Release storage is not confirmed; Facebook publication is paused."
             update_row(q,offset,item,QH)
             continue
-        # Immediate publication bypasses the scheduled timestamp only after
-        # the user confirms the second Telegram prompt.
+        # PUBLISH_NOW bypasses the schedule immediately; APPROVED waits until due.
         if status=="APPROVED":
             due=parse_dt(item.get("Scheduled At UTC"))
             if not due or due>utcnow(): continue
@@ -556,6 +556,7 @@ def main():
             item["Status"]="DUPLICATE_SKIPPED"; item["Image SHA256"]=digest
             update_row(q,offset,item,QH); continue
         # Mark in progress before remote API calls. No automatic retry after ambiguous remote timeout.
+        processed_task=True
         item["Status"]="PUBLISHING"; item["Image SHA256"]=digest
         item["Attempt Count"]=str(int(item.get("Attempt Count") or 0)+1)
         update_row(q,offset,item,QH)
@@ -578,6 +579,10 @@ def main():
             print("Publish needs manual verification; will not blindly retry:",e)
         update_row(q,offset,item,QH)
         break
+    if processed_task:
+        cleanup_completed_image_releases(q)
+        print("Priority image task processed; skipping slow Reel image generation this run.")
+        return
     qrows=values(q); known={str(x.get("Task ID","")) for x in qrows}
     # Enqueue each successful Reel once; preferred image offsets are +2h, +5h, +8h, +11h.
     for idx,row in enumerate(src_rows[1:],start=2):
