@@ -496,44 +496,17 @@ def main():
     required=["Post ID","Post Title","Post URL","Facebook URL","Bangla Voiceover Script","Facebook Status","Facebook Published At"]
     missing=[h for h in required if h not in hm]
     if missing: raise RuntimeError("Shorts_Queue missing required headers: "+", ".join(missing))
-    qrows=values(q); known={str(x.get("Task ID","")) for x in qrows}
-    # Enqueue each successful Reel once; preferred image offsets are +2h, +5h, +8h, +11h.
-    for idx,row in enumerate(src_rows[1:],start=2):
-        get=lambda k: row[hm[k]] if hm[k]<len(row) else ""
-        if get("Facebook Status").strip().upper()!="PUBLISHED": continue
-        published=parse_dt(get("Facebook Published At"))
-        if not published or published < ACTIVATION_UTC: continue
-        post_id=get("Post ID").strip()
-        task_base=f"row-{idx}-{post_id}"
-        if all(f"{task_base}-{n}" in known for n in range(1,5)): continue
-        title=get("Post Title").strip(); script=get("Bangla Voiceover Script").strip(); url=get("Post URL").strip(); reel_url=get("Facebook URL").strip()
-        if not url.startswith("https://"): continue
-        article=article_text(url)
-        cards=generate_cards(title,script,article)
-        now=utcnow()
-        rendered=[render(card,n) for n,card in enumerate(cards,1)]
-        # One Release contains all four images. No Release is deleted until all four
-        # corresponding Facebook photo posts have reached PUBLISHED.
-        release_id,release_tag=create_or_resume_image_release(task_base,title,rendered)
-        for n,(card,image) in enumerate(zip(cards,rendered),1):
-            task=f"{task_base}-{n}"
-            if task in known: continue
-            caption=str(card.get("caption") or title).strip()+"\n\n#HomeBDInfo"
-            schedule=published+timedelta(hours=IMAGE_OFFSETS_HOURS[n-1])
-            card_json=json.dumps(card,ensure_ascii=False)
-            queue_row=len(q.get_all_values())+1
-            q.append_row([task,idx,post_id,title,script,url,published.isoformat(),n,schedule.isoformat(),"PENDING_APPROVAL","","","",caption,0,"",card_json,"","",reel_url,release_id,release_tag,"STORED"],value_input_option="USER_ENTERED")
-            known.add(task)
-        print(f"Enqueued four image posts for Shorts row {idx}; Release {release_id} stores all JPGs.")
-    # Ensure pre-existing four-image queue groups are also stored in Releases.
-    ensure_releases_for_existing_queue(q)
-    # Recover any Telegram preview interrupted by a transient API failure.
-    recover_missing_previews(q)
     # Schedule all approved images together, balancing both daily Reels.
     plan_approved_queue(q,reg)
     # Process at most one due task per run, avoiding bursts and overlapping workflow jobs.
     qrows=values(q); registered={str(x.get("Image SHA256","")) for x in values(reg)}
-    for offset,item in enumerate(qrows,start=2):
+    # Immediate requests always go first; scheduled approvals are processed by due time.
+    ordered=sorted(enumerate(qrows,start=2), key=lambda pair: (
+        0 if pair[1].get("Status")=="PUBLISH_NOW" else
+        1 if pair[1].get("Status")=="APPROVED" else 2,
+        parse_dt(pair[1].get("Scheduled At UTC")) or datetime.max.replace(tzinfo=timezone.utc)
+    ))
+    for offset,item in ordered:
         if item.get("Status")=="REGENERATE_REQUESTED":
             try:
                 cards=generate_cards(item.get("Post Title",""),item.get("Voiceover Script",""),article_text(item.get("Post URL","")))
@@ -605,6 +578,39 @@ def main():
             print("Publish needs manual verification; will not blindly retry:",e)
         update_row(q,offset,item,QH)
         break
+    qrows=values(q); known={str(x.get("Task ID","")) for x in qrows}
+    # Enqueue each successful Reel once; preferred image offsets are +2h, +5h, +8h, +11h.
+    for idx,row in enumerate(src_rows[1:],start=2):
+        get=lambda k: row[hm[k]] if hm[k]<len(row) else ""
+        if get("Facebook Status").strip().upper()!="PUBLISHED": continue
+        published=parse_dt(get("Facebook Published At"))
+        if not published or published < ACTIVATION_UTC: continue
+        post_id=get("Post ID").strip()
+        task_base=f"row-{idx}-{post_id}"
+        if all(f"{task_base}-{n}" in known for n in range(1,5)): continue
+        title=get("Post Title").strip(); script=get("Bangla Voiceover Script").strip(); url=get("Post URL").strip(); reel_url=get("Facebook URL").strip()
+        if not url.startswith("https://"): continue
+        article=article_text(url)
+        cards=generate_cards(title,script,article)
+        now=utcnow()
+        rendered=[render(card,n) for n,card in enumerate(cards,1)]
+        # One Release contains all four images. No Release is deleted until all four
+        # corresponding Facebook photo posts have reached PUBLISHED.
+        release_id,release_tag=create_or_resume_image_release(task_base,title,rendered)
+        for n,(card,image) in enumerate(zip(cards,rendered),1):
+            task=f"{task_base}-{n}"
+            if task in known: continue
+            caption=str(card.get("caption") or title).strip()+"\n\n#HomeBDInfo"
+            schedule=published+timedelta(hours=IMAGE_OFFSETS_HOURS[n-1])
+            card_json=json.dumps(card,ensure_ascii=False)
+            queue_row=len(q.get_all_values())+1
+            q.append_row([task,idx,post_id,title,script,url,published.isoformat(),n,schedule.isoformat(),"PENDING_APPROVAL","","","",caption,0,"",card_json,"","",reel_url,release_id,release_tag,"STORED"],value_input_option="USER_ENTERED")
+            known.add(task)
+        print(f"Enqueued four image posts for Shorts row {idx}; Release {release_id} stores all JPGs.")
+    # Ensure pre-existing four-image queue groups are also stored in Releases.
+    ensure_releases_for_existing_queue(q)
+    # Recover any Telegram preview interrupted by a transient API failure.
+    recover_missing_previews(q)
     # Cleanup is checked on every run. A Release remains untouched unless all four
     # image rows for that Reel are successfully marked PUBLISHED.
     cleanup_completed_image_releases(q)
