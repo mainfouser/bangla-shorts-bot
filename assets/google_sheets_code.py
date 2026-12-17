@@ -1860,7 +1860,7 @@ function handleImageApprovalCallback_(callbackQuery, action, rowNumber) {
   const chatId = String(message.chat.id);
   try {
     answerCallbackQuery_(callbackQuery.id,
-      action === "PUBLISHNOW" ? "তাৎক্ষণিক প্রকাশ নিশ্চিত করবেন?" :
+      action === "PUBLISHNOW" ? "তাৎক্ষণিক প্রকাশের নির্দেশ গ্রহণ করা হয়েছে।" :
       action === "PUBLISHNOW_CONFIRM" ? "তাৎক্ষণিক প্রকাশের নির্দেশ গ্রহণ করা হয়েছে।" :
       action === "APPROVE" ? "অনুমোদনের অনুরোধ গ্রহণ করা হয়েছে।" :
       action === "REGENERATE" ? "নতুন ছবি তৈরির অনুরোধ গ্রহণ করা হয়েছে।" :
@@ -1869,17 +1869,6 @@ function handleImageApprovalCallback_(callbackQuery, action, rowNumber) {
 
   if (chatId !== getProperty_("TELEGRAM_CHAT_ID")) {
     sendTelegramMessage_(chatId, "এই বাটন ব্যবহারের অনুমতি নেই।");
-    return;
-  }
-
-  // Require a second explicit tap before immediate publication.
-  if (action === "PUBLISHNOW") {
-    editTelegramReplyMarkup_(chatId, message.message_id, {
-      inline_keyboard: [
-        [{ text: "⚡ হ্যাঁ, এখনই প্রকাশ করুন", callback_data: "IMG_PUBLISHNOW_CONFIRM_" + rowNumber }],
-        [{ text: "↩️ ফিরে যান", callback_data: "IMG_APPROVE_" + rowNumber }]
-      ]
-    });
     return;
   }
 
@@ -1903,12 +1892,12 @@ function handleImageApprovalCallback_(callbackQuery, action, rowNumber) {
     }
 
     const next = action === "APPROVE" ? "APPROVED" :
-      action === "PUBLISHNOW_CONFIRM" ? "PUBLISH_NOW" :
+      (action === "PUBLISHNOW" || action === "PUBLISHNOW_CONFIRM") ? "PUBLISH_NOW" :
       action === "REGENERATE" ? "REGENERATE_REQUESTED" : "REJECTED";
     sheet.getRange(rowNumber, map["Status"]).setValue(next);
 
     let workerStarted = false;
-    if (action === "APPROVE" || action === "PUBLISHNOW_CONFIRM" || action === "REGENERATE") {
+    if (action === "APPROVE" || action === "PUBLISHNOW" || action === "PUBLISHNOW_CONFIRM" || action === "REGENERATE") {
       try { workerStarted = triggerGitHubWorkflow_("facebook_image_posts.yml"); }
       catch (e) { Logger.log("Image worker dispatch failed; scheduled workflow remains fallback: " + e.message); }
     }
