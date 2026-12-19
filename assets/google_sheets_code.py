@@ -832,23 +832,14 @@ function doGet(e) {
 }
 
 function doPost(e) {
+  let update = null;
   try {
-    if (!e || !e.postData || !e.postData.contents) {
-      return ContentService.createTextOutput("No data");
-    }
-
-    const update = JSON.parse(e.postData.contents);
-    if (isDuplicateTelegramUpdate_(update)) {
-      return ContentService.createTextOutput("Duplicate update");
-    }
-
-    if (update.message && update.message.text) {
-      handleTelegramCommand_(update.message);
-    }
-
-    if (update.callback_query) {
-      handleApprovalCallback_(update.callback_query);
-    }
+    if (!e || !e.postData || !e.postData.contents) return ContentService.createTextOutput("No data");
+    update = JSON.parse(e.postData.contents);
+    if (isDuplicateTelegramUpdate_(update)) return ContentService.createTextOutput("Duplicate update");
+    if (update.message && update.message.text) handleTelegramCommand_(update.message);
+    if (update.callback_query) handleApprovalCallback_(update.callback_query);
+    markTelegramUpdateProcessed_(update);
   } catch (err) {
     console.error("Webhook Error: " + err.stack);
     try {
@@ -864,12 +855,13 @@ function doPost(e) {
 // ============================================================
 
 function isDuplicateTelegramUpdate_(update) {
-  if (update.update_id === undefined) return false;
-  const cache = CacheService.getScriptCache();
-  const cacheKey = "telegram_update_" + update.update_id;
-  if (cache.get(cacheKey)) return true;
-  cache.put(cacheKey, "1", CONFIG.TELEGRAM_UPDATE_CACHE_SECONDS);
-  return false;
+  if (!update || update.update_id === undefined) return false;
+  return Boolean(CacheService.getScriptCache().get("telegram_update_" + update.update_id));
+}
+
+function markTelegramUpdateProcessed_(update) {
+  if (!update || update.update_id === undefined) return;
+  CacheService.getScriptCache().put("telegram_update_" + update.update_id, "1", CONFIG.TELEGRAM_UPDATE_CACHE_SECONDS);
 }
 
 // ============================================================
@@ -1767,28 +1759,58 @@ function testShortsSystem() {
 }
 
 function checkTelegramUpdates() {
-  const token = getProperty_("TELEGRAM_BOT_TOKEN");
-  const props = PropertiesService.getScriptProperties();
-  const lastOffset = Number(props.getProperty("TG_LAST_OFFSET") || "0");
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) {
+    Logger.log("Telegram polling skipped: another script execution is active.");
+    return;
+  }
+  try {
+    const token = getProperty_("TELEGRAM_BOT_TOKEN");
+    const props = PropertiesService.getScriptProperties();
+    const lastOffset = Number(props.getProperty("TG_LAST_OFFSET") || "0");
+    const baseUrl = "https://api." + "telegram.org/bot" + token + "/";
 
-  const host = "https://api." + "telegram.org";
-  const url = host + "/bot" + token + "/getUpdates?offset=" + (lastOffset + 1) + "&limit=10";
-  const res = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
-  const data = JSON.parse(res.getContentText());
-
-  if (!data.ok || !data.result || !data.result.length) return;
-
-  data.result.forEach(update => {
-    props.setProperty("TG_LAST_OFFSET", String(update.update_id));
-    if (isDuplicateTelegramUpdate_(update)) return;
-
-    if (update.message && update.message.text) {
-      handleTelegramCommand_(update.message);
+    // This project uses a one-minute polling trigger. getUpdates is incompatible
+    // with an active webhook; disable it safely without dropping pending updates.
+    const webhookResponse = UrlFetchApp.fetch(baseUrl + "getWebhookInfo", { muteHttpExceptions: true });
+    const webhookInfo = JSON.parse(webhookResponse.getContentText());
+    if (!webhookInfo.ok) throw new Error("Telegram getWebhookInfo failed: " + (webhookInfo.description || webhookResponse.getContentText()));
+    if (webhookInfo.result && webhookInfo.result.url) {
+      const deleteResponse = UrlFetchApp.fetch(baseUrl + "deleteWebhook?drop_pending_updates=false", { muteHttpExceptions: true });
+      const deleteResult = JSON.parse(deleteResponse.getContentText());
+      if (!deleteResult.ok) throw new Error("Could not disable Telegram webhook: " + (deleteResult.description || deleteResponse.getContentText()));
+      Logger.log("Telegram webhook disabled; pending updates preserved for polling.");
     }
-    if (update.callback_query) {
-      handleApprovalCallback_(update.callback_query);
+
+    const res = UrlFetchApp.fetch(baseUrl + "getUpdates?offset=" + (lastOffset + 1) + "&limit=10&timeout=0", { muteHttpExceptions: true });
+    const data = JSON.parse(res.getContentText());
+    if (!data.ok) throw new Error("Telegram getUpdates failed: " + (data.description || res.getContentText()));
+    if (!Array.isArray(data.result) || !data.result.length) {
+      Logger.log("Telegram polling: no new updates.");
+      return;
     }
-  });
+
+    for (const update of data.result) {
+      if (isDuplicateTelegramUpdate_(update)) {
+        props.setProperty("TG_LAST_OFFSET", String(update.update_id));
+        continue;
+      }
+      try {
+        if (update.message && update.message.text) handleTelegramCommand_(update.message);
+        if (update.callback_query) handleApprovalCallback_(update.callback_query);
+        markTelegramUpdateProcessed_(update);
+        props.setProperty("TG_LAST_OFFSET", String(update.update_id));
+      } catch (updateError) {
+        Logger.log("Telegram update " + update.update_id + " failed; offset not advanced: " + updateError.stack);
+        break;
+      }
+    }
+  } catch (err) {
+    Logger.log("Telegram polling error: " + err.stack);
+    throw err;
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 // ============================================================
@@ -1928,42 +1950,88 @@ function handleImageApprovalCallback_(callbackQuery, action, rowNumber) {
 
 // Separate approval handler for Trend_Image_Queue. Does not touch Shorts_Queue.
 function handleTrendImageApprovalCallback_(callbackQuery, action, rowNumber) {
-  const message = callbackQuery.message;
-  const chatId = String(message.chat.id);
-  if (chatId !== getProperty_("TELEGRAM_CHAT_ID")) {
-    answerCallbackQuery_(callbackQuery.id, "অনুমতি নেই।");
+  const message = callbackQuery.message || {};
+  const chatId = String(message.chat && message.chat.id || "");
+  let callbackAnswered = false;
+  const acknowledge = (value) => {
+    if (callbackAnswered) return;
+    try { answerCallbackQuery_(callbackQuery.id, value); callbackAnswered = true; }
+    catch (e) { Logger.log("Trend image callback acknowledgement failed: " + e.message); }
+  };
+
+  if (!chatId || chatId !== getProperty_("TELEGRAM_CHAT_ID")) {
+    acknowledge("অনুমতি নেই।");
     return;
   }
+
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) {
-    answerCallbackQuery_(callbackQuery.id, "Queue ব্যস্ত; পরে চেষ্টা করুন।");
+    acknowledge("Queue ব্যস্ত; কিছুক্ষণ পর আবার চেষ্টা করুন।");
     return;
   }
+
   try {
     const sheet = getSpreadsheet_().getSheetByName("Trend_Image_Queue");
-    if (!sheet || rowNumber < 2 || rowNumber > sheet.getLastRow()) throw new Error("Trend image task পাওয়া যায়নি।");
-    const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(String);
+    if (!sheet) throw new Error("Trend_Image_Queue শীট পাওয়া যায়নি।");
+    if (rowNumber < 2 || rowNumber > sheet.getLastRow()) throw new Error("Trend image row পাওয়া যায়নি: " + rowNumber);
+    const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(h => String(h || "").trim());
     const map = {};
-    headers.forEach((h, i) => map[h] = i + 1);
-    const status = String(sheet.getRange(rowNumber, map["Status"]).getValue() || "");
-    if (status !== "PENDING_APPROVAL") {
-      answerCallbackQuery_(callbackQuery.id, "ইতিমধ্যে প্রসেস হয়েছে: " + status);
+    headers.forEach((h, i) => { if (h) map[h] = i + 1; });
+    if (!map["Status"]) throw new Error("Trend_Image_Queue-তে Status কলাম নেই।");
+
+    const statusCell = sheet.getRange(rowNumber, map["Status"]);
+    const currentStatus = String(statusCell.getValue() || "").trim().toUpperCase();
+    if (currentStatus !== "PENDING_APPROVAL") {
+      acknowledge("এই কাজটি ইতিমধ্যে প্রসেস হয়েছে: " + (currentStatus || "খালি"));
       return;
     }
-    const next = (action === "APPROVE" || action === "SCHEDULE") ? "APPROVED" : action === "REGENERATE" ? "REGENERATE_REQUESTED" : action === "PUBLISHNOW" ? "PUBLISH_NOW" : "REJECTED";
-    sheet.getRange(rowNumber, map["Status"]).setValue(next);
+
+    const next = (action === "APPROVE" || action === "SCHEDULE") ? "APPROVED" :
+      action === "REGENERATE" ? "REGENERATE_REQUESTED" :
+      action === "PUBLISHNOW" ? "PUBLISH_NOW" :
+      action === "REJECT" ? "REJECTED" : "";
+    if (!next) throw new Error("অজানা Trend Image action: " + action);
+
+    statusCell.setValue(next);
+    SpreadsheetApp.flush();
+
+    let dispatchMessage = "";
     if (next !== "REJECTED") {
-      try { triggerGitHubWorkflow_("facebook_image_posts.yml"); }
-      catch (e) { Logger.log("Trend image worker deferred to schedule: " + e.message); }
+      try {
+        triggerGitHubWorkflow_("facebook_image_posts.yml");
+        dispatchMessage = "GitHub Worker চালুর নির্দেশ পাঠানো হয়েছে।";
+      } catch (dispatchError) {
+        dispatchMessage = "Worker dispatch হয়নি; নির্ধারিত Scheduler আবার চেষ্টা করবে।";
+        Logger.log("Trend image worker dispatch failed: " + dispatchError.stack);
+      }
     }
-    answerCallbackQuery_(callbackQuery.id, next === "APPROVED" ? "অনুমোদিত; নির্ধারিত সময়ে প্রকাশ হবে।" :
-      next === "PUBLISH_NOW" ? "তাৎক্ষণিক প্রকাশের নির্দেশ পাঠানো হয়েছে।" : next === "REGENERATE_REQUESTED" ? "নতুন ছবি তৈরি হচ্ছে; নতুন Preview আসবে।" : "ছবিটি বাতিল করা হয়েছে।");
-    editTelegramReplyMarkup_(chatId, message.message_id, { inline_keyboard: [] });
-    editTelegramMessageCaption_(chatId, message.message_id, String(message.caption || "Home BD Info") + "\n\n" +
-      (next === "APPROVED" ? (action === "SCHEDULE" ? "🗓️ সিডিউল করা হয়েছে — নির্ধারিত সময়ে প্রকাশ হবে।" : "✅ অনুমোদিত — Scheduler প্রকাশ করবে।") : next === "PUBLISH_NOW" ? "⚡ তাৎক্ষণিক প্রকাশ Queue-তে পাঠানো হয়েছে।" : next === "REGENERATE_REQUESTED" ? "🔄 নতুন ছবি তৈরি হচ্ছে — নতুন Preview আসবে।" : "❌ বাতিল।"));
+
+    const statusText = next === "APPROVED" ?
+      (action === "SCHEDULE" ? "🗓️ সিডিউল অনুমোদিত — নির্ধারিত সময়ে প্রকাশ হবে।" : "✅ অনুমোদিত — Queue থেকে নির্ধারিত সময়ে প্রকাশ হবে।") :
+      next === "PUBLISH_NOW" ? "⚡ এখনই প্রকাশের নির্দেশ Queue-তে রাখা হয়েছে।" :
+      next === "REGENERATE_REQUESTED" ? "🔄 নতুন ছবি তৈরির অনুরোধ Queue-তে রাখা হয়েছে।" :
+      "❌ ছবিটি বাতিল করা হয়েছে।";
+
+    acknowledge(next === "APPROVED" ? "অনুমোদন গ্রহণ করা হয়েছে।" :
+      next === "PUBLISH_NOW" ? "এখনই প্রকাশের নির্দেশ গ্রহণ করা হয়েছে।" :
+      next === "REGENERATE_REQUESTED" ? "নতুন ছবি তৈরির নির্দেশ গ্রহণ করা হয়েছে।" : "ছবিটি বাতিল করা হয়েছে।");
+
+    try { editTelegramReplyMarkup_(chatId, message.message_id, { inline_keyboard: [] }); }
+    catch (e) { Logger.log("Could not remove Trend Image buttons: " + e.message); }
+    try {
+      editTelegramMessageCaption_(chatId, message.message_id,
+        String(message.caption || "Home BD Info") + "\n\n" + statusText + (dispatchMessage ? "\n" + dispatchMessage : ""));
+    } catch (e) {
+      Logger.log("Could not update Trend Image caption: " + e.message);
+      try { sendTelegramMessage_(chatId, statusText + (dispatchMessage ? "\n" + dispatchMessage : "")); }
+      catch (notifyError) { Logger.log("Could not send status message: " + notifyError.message); }
+    }
   } catch (err) {
     Logger.log("Trend image callback error: " + err.stack);
-    sendTelegramMessage_(chatId, "Trend image প্রসেস করা যায়নি: " + err.message);
-    answerCallbackQuery_(callbackQuery.id, "প্রসেস করা যায়নি।");
-  } finally { lock.releaseLock(); }
+    acknowledge("প্রসেস করা যায়নি।");
+    try { sendTelegramMessage_(chatId, "Trend image প্রসেস করা যায়নি: " + err.message); }
+    catch (notifyError) { Logger.log("Trend Image error notification failed: " + notifyError.message); }
+  } finally {
+    lock.releaseLock();
+  }
 }
