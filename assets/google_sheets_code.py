@@ -879,6 +879,29 @@ function handleTelegramCommand_(message) {
   const messageText = String(message.text || "").trim();
   const cache = CacheService.getScriptCache();
 
+  // /makeimage [blog post title, keyword or URL] runs a one-time image job.
+  // It bypasses only the automatic six-hour trend-scan gate.
+  const manualImageMatch = messageText.match(/^\/makeimage(?:@\w+)?(?:\s+([\s\S]+))?$/i);
+  if (manualImageMatch) {
+    const manualTopic = String(manualImageMatch[1] || "").trim();
+    if (manualTopic.length > 300) {
+      sendTelegramMessage_(chatId, "⚠️ পোস্টের নাম/বিষয় সর্বোচ্চ ৩০০ অক্ষরের মধ্যে লিখুন।");
+      return;
+    }
+    try {
+      triggerGitHubWorkflow_("facebook_image_posts.yml", { manual_request: "true", manual_topic: manualTopic });
+      sendTelegramMessage_(chatId,
+        "🖼️ <b>ম্যানুয়াল ইমেজ তৈরির অনুরোধ পাঠানো হয়েছে।</b>\n" +
+        (manualTopic ? "🔎 বিষয়/পোস্ট: <b>" + escapeHtml_(manualTopic) + "</b>\n" :
+          "🔥 এখনই ট্রেন্ড স্ক্যান করে প্রাসঙ্গিক পোস্ট বাছাই করা হবে।\n") +
+        "ছবি তৈরি হলে Telegram-এ Preview ও Approval বাটন আসবে।");
+    } catch (err) {
+      Logger.log("Manual image workflow dispatch failed: " + err.stack);
+      sendTelegramMessage_(chatId, "❌ ম্যানুয়াল ইমেজ Worker চালু করা যায়নি: " + escapeHtml_(err.message));
+    }
+    return;
+  }
+
   const pendingScheduleRow = cache.get("pending_schedule_" + chatId);
   if (pendingScheduleRow && !messageText.startsWith("/")) {
     const ok = saveScheduleForRow_(chatId, Number(pendingScheduleRow), messageText);
@@ -950,6 +973,8 @@ function handleTelegramCommand_(message) {
       chatId,
       "🤖 <b>Bangla Shorts Bot কমান্ড তালিকা:</b>\n\n" +
       "• <code>/fetch</code> — ব্লগার থেকে নতুন পোস্ট/অ্যাঙ্গেল এনে ভিডিও তৈরি শুরু করবে\n" +
+      "• <code>/makeimage</code> — ৬ ঘণ্টার নিয়ম অপেক্ষা না করে এখনই ট্রেন্ড স্ক্যান করে ইমেজ তৈরি করবে\n" +
+      "• <code>/makeimage পোস্টের নাম বা URL</code> — নির্দিষ্ট ব্লগ পোস্ট থেকে এখনই ইমেজ তৈরি করবে\n" +
       "• <code>/make বিষয়</code> — যেকোনো টপিক লিখে ভিডিও বানাবে (আগে ভিডিও থাকলে সতর্কবার্তা ও সাজেশন দেবে)\n" +
       "• <code>/publish</code> — অনুমোদিত ভিডিও এখনই পাবলিশ করতে ওয়ার্কফ্লো চালাবে\n" +
       "• <code>/status</code> — গুগল শিটের বর্তমান ভিডিও স্ট্যাটাস দেখাবে\n" +
@@ -1637,34 +1662,19 @@ function callGeminiForShorts_(title, content, options) {
 // 14. GITHUB ACTIONS DISPATCH (GENERATE & PUBLISH)
 // ============================================================
 
-function triggerGitHubWorkflow_(workflowFileName) {
+function triggerGitHubWorkflow_(workflowFileName, workflowInputs) {
   const wfFile = workflowFileName || CONFIG.GITHUB_WORKFLOW_FILE;
   const token = getProperty_("GITHUB_TOKEN");
-  const url =
-    "https://api.github.com/repos/" +
-    CONFIG.GITHUB_REPO +
-    "/actions/workflows/" +
-    wfFile +
-    "/dispatches";
-
+  const url = "https://api.github.com/repos/" + CONFIG.GITHUB_REPO + "/actions/workflows/" + wfFile + "/dispatches";
+  const payload = { ref: CONFIG.GITHUB_BRANCH };
+  if (workflowInputs && typeof workflowInputs === "object") payload.inputs = workflowInputs;
   const response = UrlFetchApp.fetch(url, {
     method: "post",
-    headers: {
-      Authorization: "Bearer " + token,
-      Accept: "application/vnd.github+json",
-      "X-GitHub-Api-Version": "2022-11-28"
-    },
-    contentType: "application/json",
-    payload: JSON.stringify({ ref: CONFIG.GITHUB_BRANCH }),
-    muteHttpExceptions: true
+    headers: { Authorization: "Bearer " + token, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" },
+    contentType: "application/json", payload: JSON.stringify(payload), muteHttpExceptions: true
   });
-
   const code = response.getResponseCode();
-  if (code !== 204) {
-    throw new Error(
-      "GitHub Workflow Dispatch Failed (" + wfFile + " - " + code + "): " + response.getContentText().substring(0, 1000)
-    );
-  }
+  if (code !== 204) throw new Error("GitHub Workflow Dispatch Failed (" + wfFile + " - " + code + "): " + response.getContentText().substring(0, 1000));
   Logger.log("GitHub Actions Workflow (" + wfFile + ") successfully dispatched.");
   return true;
 }
