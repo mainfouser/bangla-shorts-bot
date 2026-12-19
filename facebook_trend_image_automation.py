@@ -136,6 +136,26 @@ def gem(prompt):
  if not GEMINI: raise RuntimeError("GEMINI_API_KEY missing")
  r=requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent",params={"key":GEMINI},json={"contents":[{"parts":[{"text":prompt}]}],"generationConfig":{"responseMimeType":"application/json","temperature":0.25}},timeout=100); r.raise_for_status()
  raw=r.json()["candidates"][0]["content"]["parts"][0]["text"].strip(); raw=re.sub(r"^\x60{3}(?:json)?|\x60{3}$","",raw).strip(); return json.loads(raw)
+def choose_manual(allposts,topic,registry):
+ topic=str(topic or "").strip()
+ if not topic: return choose(allposts,trends(),registry)
+ for post in allposts:
+  if topic.rstrip("/") == post["url"].rstrip("/"): return post,["Manual request"]
+ q=tok(topic); ranked=[]
+ for post in allposts:
+  title=tok(post["title"])
+  body=BeautifulSoup(post["content"],"html.parser").get_text(" ",strip=True)
+  score=len(q & title)*4 + len(q & tok(body[:2500]))
+  if topic.lower() in post["title"].lower(): score+=20
+  if score: ranked.append((score,post))
+ ranked.sort(key=lambda z:z[0],reverse=True)
+ candidates=ranked[:20]
+ if not candidates: return None
+ brief=[{"title":x["title"],"url":x["url"],"labels":x["labels"]} for _,x in candidates]
+ ans=gem("ব্যবহারকারীর ম্যানুয়াল অনুরোধের সঙ্গে সবচেয়ে প্রাসঙ্গিক Home BD Info ব্লগ পোস্টটি বেছে নাও। কেবল তালিকার exact URL দেবে; কোনোটি যথেষ্ট প্রাসঙ্গিক না হলে url খালি দেবে। অনুরোধ:"+topic+"\\nতালিকা:"+json.dumps(brief,ensure_ascii=False))
+ for _,post in candidates:
+  if ans.get("url")==post["url"]: return post,["Manual request: "+topic]
+ return None
 def choose(allposts,terms,registry):
  cand=[]
  last_by_post={}
@@ -273,6 +293,20 @@ def publish(q,reg):
 def main():
  ss=connect(); q=sheet(ss,Q,QH); reg=sheet(ss,R,RH); st=sheet(ss,S,SH)
  recover_previews(q)
+ # Manual requests bypass the six-hour gate but never change last_scan.
+ manual_request=os.environ.get("MANUAL_REQUEST","").strip().lower() in ("1","true","yes")
+ manual_topic=os.environ.get("MANUAL_TOPIC","").strip()
+ if manual_request:
+  ps=posts()
+  selected=choose_manual(ps,manual_topic,rows(reg))
+  if not selected:
+   raise RuntimeError("Manual image request did not match a suitable Home BD Info post: "+(manual_topic or "trend selection returned no match"))
+  post,matched=selected
+  article,imgs=assets(post)
+  planitems=plan(post,article,imgs,matched,rows(reg))
+  count=enqueue(q,reg,post,matched,planitems,imgs)
+  print(f"MANUAL image request: selected {post['title']}; queued {count} images. Automatic last_scan was not changed.")
+  return
  if regenerate(q,reg): return
  if publish(q,reg): return
  state={x["Key"]:x.get("Value","") for x in rows(st)}; last=dt(state.get("last_scan"))
@@ -281,12 +315,8 @@ def main():
  if not selected:
   print("No sufficiently relevant trend-linked post; no images created.")
   st.update("A2:B2",[["last_scan",now().isoformat()]],value_input_option="USER_ENTERED"); return
- p,matched=selected; soup=BeautifulSoup(p["content"],"html.parser"); article=re.sub(r"\s+"," ",soup.get_text(" ",strip=True))[:13000]
- imgs=[]
- for x in soup.find_all("img"):
-  u=x.get("src") or x.get("data-src") or ""
-  if u.startswith("http") and u not in imgs and not any(k in u.lower() for k in ("logo","avatar","icon")): imgs.append(u)
- planitems=plan(p,article,imgs[:12],matched,rows(reg)); count=enqueue(q,reg,p,matched,planitems,imgs[:12])
+ post,matched=selected; article,imgs=assets(post)
+ planitems=plan(post,article,imgs,matched,rows(reg)); count=enqueue(q,reg,post,matched,planitems,imgs)
  st.update("A2:B2",[["last_scan",now().isoformat()]],value_input_option="USER_ENTERED")
- print(f"Scanned {len(ps)} posts and {len(terms)} trends; selected {p['title']}; queued {count} images.")
+ print(f"Scanned {len(ps)} posts and {len(terms)} trends; selected {post['title']}; queued {count} images.")
 if __name__=="__main__": main()
