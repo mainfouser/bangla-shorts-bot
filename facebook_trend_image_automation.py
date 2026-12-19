@@ -60,14 +60,22 @@ def gem(prompt):
  raw=r.json()["candidates"][0]["content"]["parts"][0]["text"].strip(); raw=re.sub(r"^\x60{3}(?:json)?|\x60{3}$","",raw).strip(); return json.loads(raw)
 def choose(allposts,terms,registry):
  cand=[]
+ last_by_post={}
+ for x in registry:
+  d=dt(x.get("Published At UTC"))
+  if d and (x.get("Post ID") not in last_by_post or d>last_by_post[x.get("Post ID")]): last_by_post[x.get("Post ID")]=d
  for p in allposts:
-  ptk=tok(p["title"]+" "+" ".join(p["labels"])); matches=[t for t in terms if ptk&tok(t)]
+  last=last_by_post.get(p["id"])
+  if last and now()-last<timedelta(days=60): continue
+  body=BeautifulSoup(p["content"],"html.parser").get_text(" ",strip=True)
+  ptk=tok(p["title"]+" "+" ".join(p["labels"])+" "+body[:7000])
+  matches=[t for t in terms if ptk&tok(t)]
   if matches: cand.append((len(matches),p,matches))
  cand.sort(key=lambda x:x[0],reverse=True)
  short=cand[:20]
  if not short:return None
  brief=[{"title":p["title"],"url":p["url"],"labels":p["labels"],"matching_trends":m} for _,p,m in short]
- ans=gem("Home BD Info-এর বাংলাদেশি পাঠকদের জন্য চলতি ট্রেন্ডের সঙ্গে সত্যিকারের প্রাসঙ্গিক সর্বোচ্চ ১টি বিদ্যমান ব্লগ পোস্ট বাছাই করো। দুর্বল মিল হলে কিছুই বাছবে না। শুধু JSON {\"url\":\"exact listed URL\"} অথবা {\"url\":\"\"}. তালিকা:"+json.dumps(brief,ensure_ascii=False))
+ ans=gem("Home BD Info-এর বাংলাদেশি পাঠকদের জন্য চলতি ট্রেন্ডের সঙ্গে সত্যিকারের প্রাসঙ্গিক সর্বোচ্চ ১টি বিদ্যমান ব্লগ পোস্ট বাছাই করো। দুর্বল মিল হলে কিছুই বাছবে না। শুধু JSON {\\"url\\":\\"exact listed URL\\"} অথবা {\\"url\\":\\"\\"}. তালিকা:"+json.dumps(brief,ensure_ascii=False))
  for _,p,m in short:
   if ans.get("url")==p["url"]: return p,m
  return None
