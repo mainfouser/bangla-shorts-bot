@@ -136,9 +136,33 @@ def gem(prompt):
  if not GEMINI: raise RuntimeError("GEMINI_API_KEY missing")
  r=requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent",params={"key":GEMINI},json={"contents":[{"parts":[{"text":prompt}]}],"generationConfig":{"responseMimeType":"application/json","temperature":0.25}},timeout=100); r.raise_for_status()
  raw=r.json()["candidates"][0]["content"]["parts"][0]["text"].strip(); raw=re.sub(r"^\x60{3}(?:json)?|\x60{3}$","",raw).strip(); return json.loads(raw)
-def choose_manual(allposts,topic,registry):
+def choose_manual(allposts,topic,registry,queue=None):
  topic=str(topic or "").strip()
- if not topic: return choose(allposts,trends(),registry)
+ if not topic:
+  terms=trends()
+  selected=choose(allposts,terms,registry)
+  if selected: return selected
+  # Manual requests must still work when Google Trends has no relevant match.
+  # Fall back to the newest post that is outside the 60-day published cooldown
+  # and does not already have an active image awaiting review/publication.
+  last_by_post={}
+  for item in registry:
+   d=dt(item.get("Published At UTC"))
+   pid=item.get("Post ID")
+   if d and pid and (pid not in last_by_post or d>last_by_post[pid]): last_by_post[pid]=d
+  active_status={"PENDING_APPROVAL","APPROVED","PUBLISH_NOW","PUBLISHING","VERIFY_REQUIRED","REGENERATE_REQUESTED"}
+  active_posts={x.get("Post ID") for x in (queue or []) if x.get("Status") in active_status}
+  eligible=[]
+  for post in allposts:
+   last=last_by_post.get(post["id"])
+   if last and now()-last<timedelta(days=60): continue
+   if post["id"] in active_posts: continue
+   eligible.append(post)
+  eligible.sort(key=lambda p:p.get("updated",""),reverse=True)
+  if eligible:
+   print("No trend-linked post matched; manual request is using newest eligible post.")
+   return eligible[0],["Manual image request"]
+  return None
  for post in allposts:
   if topic.rstrip("/") == post["url"].rstrip("/"): return post,["Manual request"]
  q=tok(topic); ranked=[]
@@ -298,7 +322,7 @@ def main():
  manual_topic=os.environ.get("MANUAL_TOPIC","").strip()
  if manual_request:
   ps=posts()
-  selected=choose_manual(ps,manual_topic,rows(reg))
+  selected=choose_manual(ps,manual_topic,rows(reg),rows(q))
   if not selected:
    raise RuntimeError("Manual image request did not match a suitable Home BD Info post: "+(manual_topic or "trend selection returned no match"))
   post,matched=selected
