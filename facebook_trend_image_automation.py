@@ -75,7 +75,7 @@ def choose(allposts,terms,registry):
  short=cand[:20]
  if not short:return None
  brief=[{"title":p["title"],"url":p["url"],"labels":p["labels"],"matching_trends":m} for _,p,m in short]
- ans=gem("Home BD Info-এর বাংলাদেশি পাঠকদের জন্য চলতি ট্রেন্ডের সঙ্গে সত্যিকারের প্রাসঙ্গিক সর্বোচ্চ ১টি বিদ্যমান ব্লগ পোস্ট বাছাই করো। দুর্বল মিল হলে কিছুই বাছবে না। শুধু JSON {\\"url\\":\\"exact listed URL\\"} অথবা {\\"url\\":\\"\\"}. তালিকা:"+json.dumps(brief,ensure_ascii=False))
+ans=gem("Home BD Info-এর বাংলাদেশি পাঠকদের জন্য চলতি ট্রেন্ডের সঙ্গে সত্যিকারের প্রাসঙ্গিক সর্বোচ্চ ১টি বিদ্যমান ব্লগ পোস্ট বাছাই করো। দুর্বল মিল হলে কিছুই বাছবে না। JSON object-এ url key-তে তালিকার exact URL দাও, না মিললে খালি string দাও। তালিকা:"+json.dumps(brief,ensure_ascii=False))
  for _,p,m in short:
   if ans.get("url")==p["url"]: return p,m
  return None
