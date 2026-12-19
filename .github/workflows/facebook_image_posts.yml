@@ -2,6 +2,17 @@ name: Facebook Trend Image Posts
 
 on:
   workflow_dispatch:
+    inputs:
+      manual_request:
+        description: "Run a one-time manual image generation request"
+        required: false
+        default: "false"
+        type: string
+      manual_topic:
+        description: "Optional blog post title, keyword or URL"
+        required: false
+        default: ""
+        type: string
   schedule:
     - cron: "*/15 * * * *"
 
@@ -39,4 +50,6 @@ jobs:
           IMAGE_TEXT_MODEL: gemini-3.1-flash-lite
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
+          MANUAL_REQUEST: ${{ github.event.inputs.manual_request || 'false' }}
+          MANUAL_TOPIC: ${{ github.event.inputs.manual_topic || '' }}
         run: python -u facebook_trend_image_automation.py
