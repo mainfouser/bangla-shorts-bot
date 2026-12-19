@@ -167,12 +167,12 @@ def regenerate(q,reg):
    if not all(str(fresh.get(k,"")).strip() for k in ("angle","heading","body")): raise RuntimeError("Gemini returned incomplete replacement")
    c={"type":"INFOGRAPHIC","photo_index":0,"angle":str(fresh["angle"]).strip(),"heading":str(fresh["heading"]).strip(),"body":str(fresh["body"]).strip(),"caption":str(fresh.get("caption") or x.get("Post Title",""))}
    im=image(c,""); b=io.BytesIO(); im.save(b,format="JPEG",quality=91,optimize=True); h=sha(b.getvalue().hex())
-   used={z.get("Image SHA256") for z in rows(reg)}
+   used={z.get("Image SHA256") for z in rows(reg)} | {z.get("Image SHA256") for z in rows(q) if z.get("Task ID")!=x.get("Task ID")}
    if h in used: raise RuntimeError("Replacement image duplicate; retry requested")
    x.update({"Image Type":"INFOGRAPHIC","Image URL":"","Angle":c["angle"],"Angle Fingerprint":sha(x["Post ID"]+"|INFOGRAPHIC|"+c["angle"].lower()),"Content Fingerprint":sha(x["Post ID"]+"|"+c["heading"].lower()+"|"+c["body"].lower()),"Card JSON":json.dumps(c,ensure_ascii=False),"Caption":c["caption"]+"\n\n#HomeBDInfo","Image SHA256":h,"Status":"PENDING_APPROVAL","Telegram Message ID":"","Attempt Count":str(int(x.get("Attempt Count") or 0)+1),"Last Error":""})
    x["Telegram Message ID"]=preview(im,rn,{"title":x.get("Post Title","")},c); upd(q,rn,x)
   except Exception as e:
-   x["Status"]="PENDING_APPROVAL"; x["Last Error"]="Regenerate failed: "+str(e)[:700]; upd(q,rn,x)
+   x["Status"]="REGENERATE_REQUESTED"; x["Telegram Message ID"]=""; x["Last Error"]="Regenerate retry: "+str(e)[:700]; upd(q,rn,x)
   return True
  return False
 
