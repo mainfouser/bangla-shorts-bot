@@ -62,7 +62,7 @@ def choose(allposts,terms,registry):
  cand=[]
  for p in allposts:
   ptk=tok(p["title"]+" "+" ".join(p["labels"])); matches=[t for t in terms if ptk&tok(t)]
-  if matches and p["id"] not in used: cand.append((len(matches),p,matches))
+  if matches: cand.append((len(matches),p,matches))
  cand.sort(key=lambda x:x[0],reverse=True)
  short=cand[:20]
  if not short:return None
@@ -126,7 +126,7 @@ def schedule(qrows):
   else:return bd.astimezone(timezone.utc)
   t=bd.astimezone(timezone.utc)
 def enqueue(q,reg,p,terms,items,imgs):
- old=rows(reg); qrows=rows(q); known={x.get("Content Fingerprint") for x in old}; afp={x.get("Angle Fingerprint") for x in old}; n=0
+ old=rows(reg); qrows=rows(q); known={x.get("Content Fingerprint") for x in old+qrows}; afp={x.get("Angle Fingerprint") for x in old+qrows}; n=0
  last=max([dt(x.get("Published At UTC")) for x in old if x.get("Post ID")==p["id"] and dt(x.get("Published At UTC"))] or [None],default=None)
  if last and now()-last<timedelta(days=60): print("60-day post cooldown"); return 0
  for i,c in enumerate(items,1):
@@ -139,6 +139,15 @@ def enqueue(q,reg,p,terms,items,imgs):
   q.append_row([row.get(h,"") for h in QH],value_input_option="USER_ENTERED"); rn=len(q.get_all_values())
   row["Telegram Message ID"]=preview(im,rn,p,c); upd(q,rn,row); qrows.append(row); n+=1
  return n
+def recover_previews(q):
+ for rn,x in enumerate(rows(q),2):
+  if x.get("Status")!="PENDING_APPROVAL" or x.get("Telegram Message ID"): continue
+  try:
+   c=json.loads(x.get("Card JSON") or "{}"); im=image(c,x.get("Image URL",""))
+   p={"title":x.get("Post Title","")}
+   x["Telegram Message ID"]=preview(im,rn,p,c); upd(q,rn,x)
+  except Exception as e:
+   x["Last Error"]="Telegram preview retry: "+str(e)[:700]; upd(q,rn,x)
 def publish(q,reg):
  for rn,x in enumerate(rows(q),2):
   if x.get("Status") not in ("APPROVED","PUBLISH_NOW"): continue
@@ -151,7 +160,7 @@ def publish(q,reg):
    _,photo_id,post_id=legacy.fb_publish(im,x.get("Caption",""))
    if x.get("Image Type")=="PHOTO_CARD": legacy.add_first_comment(post_id,x["Post URL"])
    x.update({"Image SHA256":h,"Facebook Photo ID":photo_id,"Facebook Post ID":post_id,"Status":"PUBLISHED","Published At UTC":now().isoformat(),"Last Error":""})
-   reg.append_row([x.get("Task ID"),x.get("Post ID"),x.get("Post URL"),x.get("Image Type"),x.get("Angle"),x.get("Angle Fingerprint"),x.get("Content Fingerprint"),h,post_id,now().isoformat(),""],value_input_option="USER_ENTERED")
+   reg.append_row([x.get("Task ID"),x.get("Post ID"),x.get("Post URL"),x.get("Image Type"),x.get("Angle"),x.get("Angle Fingerprint"),x.get("Content Fingerprint"),h,post_id,now().isoformat(),x.get("Trend Terms","")],value_input_option="USER_ENTERED")
   except Exception as e: x["Status"]="VERIFY_REQUIRED"; x["Last Error"]=str(e)[:900]
   upd(q,rn,x); return True
  return False
