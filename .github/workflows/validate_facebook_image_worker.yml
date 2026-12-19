@@ -1,0 +1,29 @@
+name: Validate Facebook Image Automation
+
+on:
+  push:
+    paths:
+      - "facebook_trend_image_automation.py"
+      - "facebook_image_automation.py"
+      - "assets/google_sheets_code.py"
+      - ".github/workflows/facebook_image_posts.yml"
+      - ".github/workflows/validate_facebook_image_worker.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  syntax-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Check Python syntax
+        run: python -m py_compile facebook_trend_image_automation.py facebook_image_automation.py
+      - name: Check Apps Script JavaScript syntax
+        run: |
+          cp assets/google_sheets_code.py /tmp/google_sheets_code.js
+          node --check /tmp/google_sheets_code.js
