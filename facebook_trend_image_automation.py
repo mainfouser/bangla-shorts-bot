@@ -75,7 +75,7 @@ def choose(allposts,terms,registry):
  short=cand[:20]
  if not short:return None
  brief=[{"title":p["title"],"url":p["url"],"labels":p["labels"],"matching_trends":m} for _,p,m in short]
-ans=gem("Home BD Info-এর বাংলাদেশি পাঠকদের জন্য চলতি ট্রেন্ডের সঙ্গে সত্যিকারের প্রাসঙ্গিক সর্বোচ্চ ১টি বিদ্যমান ব্লগ পোস্ট বাছাই করো। দুর্বল মিল হলে কিছুই বাছবে না। JSON object-এ url key-তে তালিকার exact URL দাও, না মিললে খালি string দাও। তালিকা:"+json.dumps(brief,ensure_ascii=False))
+  ans=gem("Home BD Info-এর বাংলাদেশি পাঠকদের জন্য চলতি ট্রেন্ডের সঙ্গে সত্যিকারের প্রাসঙ্গিক সর্বোচ্চ ১টি বিদ্যমান ব্লগ পোস্ট বাছাই করো। দুর্বল মিল হলে কিছুই বাছবে না। JSON object-এ url key-তে তালিকার exact URL দাও, না মিললে খালি string দাও। তালিকা:"+json.dumps(brief,ensure_ascii=False))
  for _,p,m in short:
   if ans.get("url")==p["url"]: return p,m
  return None
@@ -86,7 +86,8 @@ def assets(p):
   if u.startswith("http") and not any(k in u.lower() for k in ("logo","avatar","icon")) and u not in imgs: imgs.append(u)
  return re.sub(r"\s+"," ",soup.get_text(" ",strip=True))[:13000],imgs[:12]
 def plan(p,article,imgs,trend,reg):
- prev=[x.get("Angle","") for x in reg if x.get("Post ID")==p["id"]]\n  prev_urls={x.get("Image URL","") for x in reg if x.get("Post ID")==p["id"] and x.get("Image URL","")}
+ prev=[x.get("Angle","") for x in reg if x.get("Post ID")==p["id"]]
+  prev_urls={x.get("Image URL","") for x in reg if x.get("Post ID")==p["id"] and x.get("Image URL","")}
  prompt=("Home BD Info-এর এই বাংলা পোস্ট থেকে সর্বোচ্চ ৩টি আলাদা Facebook visual item নির্ধারণ করো। কনটেন্টে যতগুলো স্বতন্ত্র বিষয় আছে তার বেশি নয়। "
  "type PHOTO_CARD হলে source_images থেকে প্রাসঙ্গিক আসল ছবি বাছবে এবং photo_index 0-based দেবে। ছবি না থাকলে INFOGRAPHIC। "
  "প্রতিটিতে angle,heading,body(২-৩ বাক্য),caption,type,photo_index দাও। ছবির ভিতরে URL নয়। কোনো তথ্য/ফি/তারিখ উদ্ভাবন নয়। আগের angle পুনরাবৃত্তি নয়। "
@@ -120,7 +121,7 @@ def image(c,url):
 def preview(im,row,p,c):
  if not TG or not CHAT: raise RuntimeError("Telegram approval secrets missing")
  b=io.BytesIO(); im.save(b,format="JPEG",quality=91,optimize=True); b.seek(0)
- kb={"inline_keyboard":[[{"text":"✅ অনুমোদন — নির্ধারিত সময়ে","callback_data":f"TIMG_APPROVE_{row}"}],[{"text":"⚡ এখনই প্রকাশ","callback_data":f"TIMG_PUBLISHNOW_{row}"}],[{"text":"❌ বাতিল","callback_data":f"TIMG_REJECT_{row}"}]]}
+ kb={"inline_keyboard":[[{"text":"✅ অনুমোদন","callback_data":f"TIMG_APPROVE_{row}"},{"text":"🗓️ সিডিউল","callback_data":f"TIMG_SCHEDULE_{row}"}],[{"text":"🔄 রি-জেনারেট","callback_data":f"TIMG_REGENERATE_{row}"}],[{"text":"⚡ এখনই প্রকাশ","callback_data":f"TIMG_PUBLISHNOW_{row}"},{"text":"❌ বাতিল","callback_data":f"TIMG_REJECT_{row}"}]]}
  r=requests.post(f"https://api.telegram.org/bot{TG}/sendPhoto",data={"chat_id":CHAT,"caption":f"🖼️ Home BD Info Trend Image\n{p['title']}\n{c['type']} — {c['angle']}","reply_markup":json.dumps(kb,ensure_ascii=False)},files={"photo":("homebdinfo.jpg",b,"image/jpeg")},timeout=70); r.raise_for_status()
  if not r.json().get("ok"): raise RuntimeError(str(r.json()))
  return str(r.json()["result"]["message_id"])
@@ -156,6 +157,25 @@ def recover_previews(q):
    x["Telegram Message ID"]=preview(im,rn,p,c); upd(q,rn,x)
   except Exception as e:
    x["Last Error"]="Telegram preview retry: "+str(e)[:700]; upd(q,rn,x)
+def regenerate(q,reg):
+ for rn,x in enumerate(rows(q),2):
+  if x.get("Status")!="REGENERATE_REQUESTED": continue
+  try:
+   old=json.loads(x.get("Card JSON") or "{}")
+   prompt=("এই Facebook visual-এর জন্য একই ব্লগ পোস্টের ভিন্ন, আগে ব্যবহার না করা angle-এ নতুন ডিজাইন কপি তৈরি করো। আগের heading/angle হুবহু বা কাছাকাছি নয়। বাংলা স্বাভাবিক ও সংক্ষিপ্ত হবে; তথ্য উদ্ভাবন নয়। JSON object দাও: angle,heading,body,caption. পুরোনো কার্ড:"+json.dumps(old,ensure_ascii=False)+"; post:"+x.get("Post Title",""))
+   fresh=gem(prompt)
+   if not all(str(fresh.get(k,"")).strip() for k in ("angle","heading","body")): raise RuntimeError("Gemini returned incomplete replacement")
+   c={"type":"INFOGRAPHIC","photo_index":0,"angle":str(fresh["angle"]).strip(),"heading":str(fresh["heading"]).strip(),"body":str(fresh["body"]).strip(),"caption":str(fresh.get("caption") or x.get("Post Title",""))}
+   im=image(c,""); b=io.BytesIO(); im.save(b,format="JPEG",quality=91,optimize=True); h=sha(b.getvalue().hex())
+   used={z.get("Image SHA256") for z in rows(reg)}
+   if h in used: raise RuntimeError("Replacement image duplicate; retry requested")
+   x.update({"Image Type":"INFOGRAPHIC","Image URL":"","Angle":c["angle"],"Angle Fingerprint":sha(x["Post ID"]+"|INFOGRAPHIC|"+c["angle"].lower()),"Content Fingerprint":sha(x["Post ID"]+"|"+c["heading"].lower()+"|"+c["body"].lower()),"Card JSON":json.dumps(c,ensure_ascii=False),"Caption":c["caption"]+"\n\n#HomeBDInfo","Image SHA256":h,"Status":"PENDING_APPROVAL","Telegram Message ID":"","Attempt Count":str(int(x.get("Attempt Count") or 0)+1),"Last Error":""})
+   x["Telegram Message ID"]=preview(im,rn,{"title":x.get("Post Title","")},c); upd(q,rn,x)
+  except Exception as e:
+   x["Status"]="PENDING_APPROVAL"; x["Last Error"]="Regenerate failed: "+str(e)[:700]; upd(q,rn,x)
+  return True
+ return False
+
 def publish(q,reg):
  for rn,x in enumerate(rows(q),2):
   if x.get("Status") not in ("APPROVED","PUBLISH_NOW"): continue
@@ -174,6 +194,8 @@ def publish(q,reg):
  return False
 def main():
  ss=connect(); q=sheet(ss,Q,QH); reg=sheet(ss,R,RH); st=sheet(ss,S,SH)
+ recover_previews(q)
+ if regenerate(q,reg): return
  if publish(q,reg): return
  state={x["Key"]:x.get("Value","") for x in rows(st)}; last=dt(state.get("last_scan"))
  if last and now()-last<timedelta(hours=6): print("Next trend scan is not due."); return
