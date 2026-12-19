@@ -1285,6 +1285,12 @@ function handleApprovalCallback_(callbackQuery) {
     return;
   }
 
+  const trendImageMatch = data.match(/^TIMG_(APPROVE|PUBLISHNOW|REJECT)_(\\d+)$/);
+  if (trendImageMatch) {
+    handleTrendImageApprovalCallback_(callbackQuery, trendImageMatch[1], Number(trendImageMatch[2]));
+    return;
+  }
+
   const imageMatch = data.match(/^IMG_(APPROVE|REGENERATE|REJECT|PUBLISHNOW|PUBLISHNOW_CONFIRM)_(\d+)$/);
   if (imageMatch) {
     handleImageApprovalCallback_(callbackQuery, imageMatch[1], Number(imageMatch[2]));
@@ -1917,4 +1923,45 @@ function handleImageApprovalCallback_(callbackQuery, action, rowNumber) {
   } finally {
     lock.releaseLock();
   }
+}
+
+
+// Separate approval handler for Trend_Image_Queue. Does not touch Shorts_Queue.
+function handleTrendImageApprovalCallback_(callbackQuery, action, rowNumber) {
+  const message = callbackQuery.message;
+  const chatId = String(message.chat.id);
+  if (chatId !== getProperty_("TELEGRAM_CHAT_ID")) {
+    answerCallbackQuery_(callbackQuery.id, "অনুমতি নেই।");
+    return;
+  }
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) {
+    answerCallbackQuery_(callbackQuery.id, "Queue ব্যস্ত; পরে চেষ্টা করুন।");
+    return;
+  }
+  try {
+    const sheet = getSpreadsheet_().getSheetByName("Trend_Image_Queue");
+    if (!sheet || rowNumber < 2 || rowNumber > sheet.getLastRow()) throw new Error("Trend image task পাওয়া যায়নি।");
+    const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(String);
+    const map = {};
+    headers.forEach((h, i) => map[h] = i + 1);
+    const status = String(sheet.getRange(rowNumber, map["Status"]).getValue() || "");
+    if (status !== "PENDING_APPROVAL") {
+      answerCallbackQuery_(callbackQuery.id, "ইতিমধ্যে প্রসেস হয়েছে: " + status);
+      return;
+    }
+    const next = action === "APPROVE" ? "APPROVED" : action === "PUBLISHNOW" ? "PUBLISH_NOW" : "REJECTED";
+    sheet.getRange(rowNumber, map["Status"]).setValue(next);
+    try { triggerGitHubWorkflow_("facebook_image_posts.yml"); }
+    catch (e) { Logger.log("Trend image worker deferred to schedule: " + e.message); }
+    answerCallbackQuery_(callbackQuery.id, next === "APPROVED" ? "অনুমোদিত; নির্ধারিত সময়ে প্রকাশ হবে।" :
+      next === "PUBLISH_NOW" ? "তাৎক্ষণিক প্রকাশের নির্দেশ পাঠানো হয়েছে।" : "ছবিটি বাতিল করা হয়েছে।");
+    editTelegramReplyMarkup_(chatId, message.message_id, { inline_keyboard: [] });
+    editTelegramMessageCaption_(chatId, message.message_id, String(message.caption || "Home BD Info") + "\n\n" +
+      (next === "APPROVED" ? "✅ অনুমোদিত — Scheduler প্রকাশ করবে।" : next === "PUBLISH_NOW" ? "⚡ তাৎক্ষণিক প্রকাশ Queue-তে পাঠানো হয়েছে।" : "❌ বাতিল।"));
+  } catch (err) {
+    Logger.log("Trend image callback error: " + err.stack);
+    sendTelegramMessage_(chatId, "Trend image প্রসেস করা যায়নি: " + err.message);
+    answerCallbackQuery_(callbackQuery.id, "প্রসেস করা যায়নি।");
+  } finally { lock.releaseLock(); }
 }
