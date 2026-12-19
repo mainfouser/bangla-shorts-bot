@@ -14,7 +14,7 @@ TG=os.environ.get("TELEGRAM_BOT_TOKEN",""); CHAT=os.environ.get("TELEGRAM_CHAT_I
 GEMINI=os.environ.get("GEMINI_API_KEY",""); MODEL=os.environ.get("IMAGE_TEXT_MODEL","gemini-3.1-flash-lite")
 BLOG="https://www.homebdinfo.com"; BD=timezone(timedelta(hours=6))
 Q="Trend_Image_Queue"; R="Trend_Image_Registry"; S="Trend_Image_State"
-QH=["Task ID","Post ID","Post Title","Post URL","Post Updated","Image Number","Image Type","Scheduled At UTC","Status","Angle","Angle Fingerprint","Content Fingerprint","Image URL","Card JSON","Caption","Image SHA256","Facebook Photo ID","Facebook Post ID","Telegram Message ID","Attempt Count","Last Error","Created At UTC","Published At UTC"]
+QH=["Task ID","Post ID","Post Title","Post URL","Post Updated","Image Number","Image Type","Scheduled At UTC","Status","Angle","Angle Fingerprint","Content Fingerprint","Image URL","Card JSON","Caption","Image SHA256","Facebook Photo ID","Facebook Post ID","Telegram Message ID","Attempt Count","Last Error","Created At UTC","Published At UTC","Trend Terms"]
 RH=["Task ID","Post ID","Post URL","Image Type","Angle","Angle Fingerprint","Content Fingerprint","Image SHA256","Facebook Post ID","Published At UTC","Trend Terms"]
 SH=["Key","Value"]
 def now(): return datetime.now(timezone.utc)
@@ -59,7 +59,7 @@ def gem(prompt):
  r=requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent",params={"key":GEMINI},json={"contents":[{"parts":[{"text":prompt}]}],"generationConfig":{"responseMimeType":"application/json","temperature":0.25}},timeout=100); r.raise_for_status()
  raw=r.json()["candidates"][0]["content"]["parts"][0]["text"].strip(); raw=re.sub(r"^\x60{3}(?:json)?|\x60{3}$","",raw).strip(); return json.loads(raw)
 def choose(allposts,terms,registry):
- used={x.get("Post ID") for x in registry}; cand=[]
+ cand=[]
  for p in allposts:
   ptk=tok(p["title"]+" "+" ".join(p["labels"])); matches=[t for t in terms if ptk&tok(t)]
   if matches and p["id"] not in used: cand.append((len(matches),p,matches))
@@ -135,7 +135,7 @@ def enqueue(q,reg,p,terms,items,imgs):
   u=imgs[c["photo_index"]] if c["type"]=="PHOTO_CARD" else ""; im=image(c,u)
   b=io.BytesIO(); im.save(b,format="JPEG",quality=91,optimize=True); ih=sha(b.getvalue().hex())
   if ih in {x.get("Image SHA256") for x in old}: continue
-  task=sha(p["id"]+"|"+a)[:22]; row={"Task ID":task,"Post ID":p["id"],"Post Title":p["title"],"Post URL":p["url"],"Post Updated":p["updated"],"Image Number":i,"Image Type":c["type"],"Scheduled At UTC":schedule(qrows).isoformat(),"Status":"PENDING_APPROVAL","Angle":c["angle"],"Angle Fingerprint":a,"Content Fingerprint":f,"Image URL":u,"Card JSON":json.dumps(c,ensure_ascii=False),"Caption":c["caption"]+"\n\n#HomeBDInfo","Image SHA256":ih,"Attempt Count":0,"Created At UTC":now().isoformat()}
+  task=sha(p["id"]+"|"+a)[:22]; row={"Task ID":task,"Post ID":p["id"],"Post Title":p["title"],"Post URL":p["url"],"Post Updated":p["updated"],"Image Number":i,"Image Type":c["type"],"Scheduled At UTC":schedule(qrows).isoformat(),"Status":"PENDING_APPROVAL","Angle":c["angle"],"Angle Fingerprint":a,"Content Fingerprint":f,"Image URL":u,"Card JSON":json.dumps(c,ensure_ascii=False),"Caption":c["caption"]+"\n\n#HomeBDInfo","Image SHA256":ih,"Attempt Count":0,"Created At UTC":now().isoformat(),"Trend Terms":", ".join(terms)}
   q.append_row([row.get(h,"") for h in QH],value_input_option="USER_ENTERED"); rn=len(q.get_all_values())
   row["Telegram Message ID"]=preview(im,rn,p,c); upd(q,rn,row); qrows.append(row); n+=1
  return n
