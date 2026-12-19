@@ -1759,7 +1759,9 @@ function testShortsSystem() {
 }
 
 function checkTelegramUpdates() {
-  const lock = LockService.getScriptLock();
+  // Use UserLock here: callback handlers use ScriptLock internally.
+  // Separate lock types avoid nested ScriptLock deadlocks during polling.
+  const lock = LockService.getUserLock();
   if (!lock.tryLock(5000)) {
     Logger.log("Telegram polling skipped: another script execution is active.");
     return;
