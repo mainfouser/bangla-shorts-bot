@@ -1285,7 +1285,7 @@ function handleApprovalCallback_(callbackQuery) {
     return;
   }
 
-  const trendImageMatch = data.match(/^TIMG_(APPROVE|PUBLISHNOW|REJECT)_(\\d+)$/);
+  const trendImageMatch = data.match(/^TIMG_(APPROVE|SCHEDULE|REGENERATE|PUBLISHNOW|REJECT)_(\\d+)$/);
   if (trendImageMatch) {
     handleTrendImageApprovalCallback_(callbackQuery, trendImageMatch[1], Number(trendImageMatch[2]));
     return;
@@ -1950,7 +1950,7 @@ function handleTrendImageApprovalCallback_(callbackQuery, action, rowNumber) {
       answerCallbackQuery_(callbackQuery.id, "ইতিমধ্যে প্রসেস হয়েছে: " + status);
       return;
     }
-    const next = action === "APPROVE" ? "APPROVED" : action === "PUBLISHNOW" ? "PUBLISH_NOW" : "REJECTED";
+    const next = (action === "APPROVE" || action === "SCHEDULE") ? "APPROVED" : action === "REGENERATE" ? "REGENERATE_REQUESTED" : action === "PUBLISHNOW" ? "PUBLISH_NOW" : "REJECTED";
     sheet.getRange(rowNumber, map["Status"]).setValue(next);
     try { triggerGitHubWorkflow_("facebook_image_posts.yml"); }
     catch (e) { Logger.log("Trend image worker deferred to schedule: " + e.message); }
@@ -1958,7 +1958,7 @@ function handleTrendImageApprovalCallback_(callbackQuery, action, rowNumber) {
       next === "PUBLISH_NOW" ? "তাৎক্ষণিক প্রকাশের নির্দেশ পাঠানো হয়েছে।" : "ছবিটি বাতিল করা হয়েছে।");
     editTelegramReplyMarkup_(chatId, message.message_id, { inline_keyboard: [] });
     editTelegramMessageCaption_(chatId, message.message_id, String(message.caption || "Home BD Info") + "\n\n" +
-      (next === "APPROVED" ? "✅ অনুমোদিত — Scheduler প্রকাশ করবে।" : next === "PUBLISH_NOW" ? "⚡ তাৎক্ষণিক প্রকাশ Queue-তে পাঠানো হয়েছে।" : "❌ বাতিল।"));
+      (next === "APPROVED" ? (action === "SCHEDULE" ? "🗓️ সিডিউল করা হয়েছে — নির্ধারিত সময়ে প্রকাশ হবে।" : "✅ অনুমোদিত — Scheduler প্রকাশ করবে।") : next === "PUBLISH_NOW" ? "⚡ তাৎক্ষণিক প্রকাশ Queue-তে পাঠানো হয়েছে।" : next === "REGENERATE_REQUESTED" ? "🔄 নতুন ছবি তৈরি হচ্ছে — নতুন Preview আসবে।" : "❌ বাতিল।"));
   } catch (err) {
     Logger.log("Trend image callback error: " + err.stack);
     sendTelegramMessage_(chatId, "Trend image প্রসেস করা যায়নি: " + err.message);
