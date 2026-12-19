@@ -77,14 +77,22 @@ def avoid_reel_windows(candidate):
             return local.astimezone(timezone.utc)
 
 def plan_approved_queue(q,reg):
-    """Recalculate approved tasks into one 24-hour, Bangladesh-time-aware queue."""
+    """Reflow approved backlog into a future, globally spaced Bangladesh-time queue."""
     rows=values(q)
-    # Registry provides actual completed-publication times.
+    # Use both the publication registry and queue rows as evidence of completed posts.
     completed=[parse_dt(x.get("Published At UTC")) for x in values(reg)]
+    completed.extend(parse_dt(x.get("Published At UTC")) for x in rows
+                     if x.get("Status")=="PUBLISHED")
     completed=[x for x in completed if x]
+    now=utcnow()
+    # Overdue approved items are never fired in a burst: start a fresh schedule
+    # five minutes ahead, or after the most recent confirmed post, whichever is later.
     cursor=max(completed)+MIN_IMAGE_GAP if completed else None
+    safe_start=now+timedelta(minutes=5)
+    cursor=max(cursor,safe_start) if cursor else safe_start
     approved=[]
     for row_no,item in enumerate(rows,start=2):
+        # Only an explicit Telegram approval enters the scheduled publication queue.
         if item.get("Status")!="APPROVED": continue
         reel_at=parse_dt(item.get("Reel Published At"))
         image_no=int(item.get("Image Number") or 1)
@@ -94,12 +102,13 @@ def plan_approved_queue(q,reg):
         approved.append((preferred,reel_at,image_no,row_no,item))
     approved.sort(key=lambda x:(x[0],x[1],x[2]))
     for preferred,reel_at,image_no,row_no,item in approved:
-        scheduled=preferred if cursor is None or preferred>cursor else cursor
+        scheduled=max(preferred,cursor)
         scheduled=avoid_reel_windows(scheduled)
         item["Scheduled At UTC"]=scheduled.astimezone(timezone.utc).isoformat()
         update_row(q,row_no,item,QH)
         cursor=scheduled+MIN_IMAGE_GAP
-    print(f"Global queue planned: {len(approved)} approved images; minimum gap {MIN_IMAGE_GAP}.")
+    print(f"Global queue replanned: {len(approved)} explicitly approved images; "
+          f"first slot >= {safe_start.isoformat()}, minimum gap {MIN_IMAGE_GAP}.")
 
 def recover_missing_previews(q):
     """Resend previews for queued tasks whose earlier Telegram send failed."""
