@@ -15,7 +15,7 @@ GEMINI=os.environ.get("GEMINI_API_KEY",""); MODEL=os.environ.get("IMAGE_TEXT_MOD
 BLOG="https://www.homebdinfo.com"; BD=timezone(timedelta(hours=6))
 Q="Trend_Image_Queue"; R="Trend_Image_Registry"; S="Trend_Image_State"
 QH=["Task ID","Post ID","Post Title","Post URL","Post Updated","Image Number","Image Type","Scheduled At UTC","Status","Angle","Angle Fingerprint","Content Fingerprint","Image URL","Card JSON","Caption","Image SHA256","Facebook Photo ID","Facebook Post ID","Telegram Message ID","Attempt Count","Last Error","Created At UTC","Published At UTC","Trend Terms"]
-RH=["Task ID","Post ID","Post URL","Image Type","Angle","Angle Fingerprint","Content Fingerprint","Image SHA256","Facebook Post ID","Published At UTC","Trend Terms"]
+RH=["Task ID","Post ID","Post URL","Image Type","Angle","Angle Fingerprint","Content Fingerprint","Image SHA256","Facebook Post ID","Published At UTC","Trend Terms","Image URL"]
 SH=["Key","Value"]
 def now(): return datetime.now(timezone.utc)
 def iso(x): return x.astimezone(timezone.utc).isoformat()
@@ -86,7 +86,7 @@ def assets(p):
   if u.startswith("http") and not any(k in u.lower() for k in ("logo","avatar","icon")) and u not in imgs: imgs.append(u)
  return re.sub(r"\s+"," ",soup.get_text(" ",strip=True))[:13000],imgs[:12]
 def plan(p,article,imgs,trend,reg):
- prev=[x.get("Angle","") for x in reg if x.get("Post ID")==p["id"]]
+ prev=[x.get("Angle","") for x in reg if x.get("Post ID")==p["id"]]\n  prev_urls={x.get("Image URL","") for x in reg if x.get("Post ID")==p["id"] and x.get("Image URL","")}
  prompt=("Home BD Info-এর এই বাংলা পোস্ট থেকে সর্বোচ্চ ৩টি আলাদা Facebook visual item নির্ধারণ করো। কনটেন্টে যতগুলো স্বতন্ত্র বিষয় আছে তার বেশি নয়। "
  "type PHOTO_CARD হলে source_images থেকে প্রাসঙ্গিক আসল ছবি বাছবে এবং photo_index 0-based দেবে। ছবি না থাকলে INFOGRAPHIC। "
  "প্রতিটিতে angle,heading,body(২-৩ বাক্য),caption,type,photo_index দাও। ছবির ভিতরে URL নয়। কোনো তথ্য/ফি/তারিখ উদ্ভাবন নয়। আগের angle পুনরাবৃত্তি নয়। "
@@ -94,7 +94,7 @@ def plan(p,article,imgs,trend,reg):
  items=gem(prompt).get("items",[])[:3]; clean=[]
  for c in items:
   typ=str(c.get("type","INFOGRAPHIC")).upper(); idx=int(c.get("photo_index",0) or 0)
-  if typ not in ("PHOTO_CARD","INFOGRAPHIC") or typ=="PHOTO_CARD" and not (0<=idx<len(imgs)): typ="INFOGRAPHIC"
+  if typ not in ("PHOTO_CARD","INFOGRAPHIC") or typ=="PHOTO_CARD" and (not (0<=idx<len(imgs)) or imgs[idx] in prev_urls): typ="INFOGRAPHIC"
   if all(str(c.get(k,"")).strip() for k in ("angle","heading","body")): clean.append({"type":typ,"photo_index":idx,"angle":str(c["angle"]).strip(),"heading":str(c["heading"]).strip(),"body":str(c["body"]).strip(),"caption":str(c.get("caption") or p["title"])})
  return clean
 def photo(url):
@@ -168,7 +168,7 @@ def publish(q,reg):
    _,photo_id,post_id=legacy.fb_publish(im,x.get("Caption",""))
    if x.get("Image Type")=="PHOTO_CARD": legacy.add_first_comment(post_id,x["Post URL"])
    x.update({"Image SHA256":h,"Facebook Photo ID":photo_id,"Facebook Post ID":post_id,"Status":"PUBLISHED","Published At UTC":now().isoformat(),"Last Error":""})
-   reg.append_row([x.get("Task ID"),x.get("Post ID"),x.get("Post URL"),x.get("Image Type"),x.get("Angle"),x.get("Angle Fingerprint"),x.get("Content Fingerprint"),h,post_id,now().isoformat(),x.get("Trend Terms","")],value_input_option="USER_ENTERED")
+   reg.append_row([x.get("Task ID"),x.get("Post ID"),x.get("Post URL"),x.get("Image Type"),x.get("Angle"),x.get("Angle Fingerprint"),x.get("Content Fingerprint"),h,post_id,now().isoformat(),x.get("Trend Terms",""),x.get("Image URL","")],value_input_option="USER_ENTERED")
   except Exception as e: x["Status"]="VERIFY_REQUIRED"; x["Last Error"]=str(e)[:900]
   upd(q,rn,x); return True
  return False
