@@ -612,6 +612,9 @@ def main():
             q.append_row([task,idx,post_id,title,script,url,published.isoformat(),n,schedule.isoformat(),"PENDING_APPROVAL","","","",caption,0,"",card_json,"","",reel_url,release_id,release_tag,"STORED"],value_input_option="USER_ENTERED")
             known.add(task)
         print(f"Enqueued four image posts for Shorts row {idx}; Release {release_id} stores all JPGs.")
+        # Bound each run to one Reel: a backlog must not monopolize the 30-minute worker.
+        # The next five-minute run resumes from the next Reel because these four task IDs now exist.
+        break
     # Ensure pre-existing four-image queue groups are also stored in Releases.
     ensure_releases_for_existing_queue(q)
     # Recover any Telegram preview interrupted by a transient API failure.
