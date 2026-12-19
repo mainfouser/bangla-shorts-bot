@@ -41,17 +41,95 @@ def sha(x): return hashlib.sha256(str(x).encode()).hexdigest()
 def trends():
  r=requests.get("https://trends.google.com/trending/rss?geo=BD",headers={"User-Agent":"Mozilla/5.0"},timeout=35); r.raise_for_status()
  root=ET.fromstring(r.content); return [(i.findtext("title") or "").strip() for i in root.findall(".//item") if (i.findtext("title") or "").strip()][:30]
+def sitemap_urls():
+ """Read every Blogger post URL from the site's sitemap index and child sitemaps."""
+ session=requests.Session()
+ session.headers.update({"User-Agent":"Mozilla/5.0 (compatible; HomeBDInfoTrendBot/1.0; +https://www.homebdinfo.com/)","Accept":"application/xml,text/xml,text/html,*/*"})
+ root_url=BLOG.rstrip("/")+"/sitemap.xml"
+ seen=set(); page_urls=set(); pending=[root_url]
+ while pending:
+  sm=pending.pop(0)
+  if sm in seen: continue
+  seen.add(sm)
+  r=session.get(sm,timeout=45); r.raise_for_status()
+  try: root=ET.fromstring(r.content)
+  except ET.ParseError as e: raise RuntimeError(f"Invalid sitemap XML at {sm}: {e}")
+  tag=root.tag.rsplit("}",1)[-1].lower()
+  locs=[(x.text or "").strip() for x in root.iter() if x.tag.rsplit("}",1)[-1].lower()=="loc" and (x.text or "").strip()]
+  if tag=="sitemapindex":
+   for u in locs:
+    if u.startswith(BLOG) and u not in seen: pending.append(u)
+  elif tag=="urlset":
+   for u in locs:
+    if not u.startswith(BLOG): continue
+    path=requests.utils.urlparse(u).path.lower()
+    if path.endswith(".html") and "/20" in path and "/p/" not in path and "/search" not in path:
+     page_urls.add(u)
+  else:
+   raise RuntimeError(f"Unsupported sitemap document at {sm}")
+ return sorted(page_urls)
+
+def parse_post_page(url,session):
+ r=session.get(url,timeout=45); r.raise_for_status()
+ soup=BeautifulSoup(r.text,"html.parser")
+ canonical=soup.find("link",rel="canonical")
+ canonical_url=(canonical.get("href","").strip() if canonical else "") or url
+ title=""
+ for selector in ("h1.post-title","h1.entry-title","meta[property='og:title']","title"):
+  node=soup.select_one(selector)
+  if node:
+   title=node.get("content","").strip() if node.name=="meta" else node.get_text(" ",strip=True)
+   if title: break
+ if not title: return None
+ body=None
+ for selector in (".post-body",".entry-content",".post-content","article"):
+  node=soup.select_one(selector)
+  if node and len(node.get_text(" ",strip=True))>80:
+   body=node; break
+ if body is None:
+  node=soup.find("main") or soup.body or soup
+  body=node
+ content=str(body)
+ text_content=body.get_text(" ",strip=True)
+ if len(text_content)<80: return None
+ updated=""
+ for key in ("article:modified_time","article:published_time","dateModified","datePublished"):
+  node=soup.find("meta",property=key) or soup.find("meta",attrs={"name":key})
+  if node and node.get("content"): updated=node["content"]; break
+ if not updated:
+  node=soup.find("time",attrs={"datetime":True})
+  if node: updated=node.get("datetime","")
+ labels=[]
+ for a in soup.select("a[rel~='tag'], .post-labels a, .post-label a"):
+  label=a.get_text(" ",strip=True)
+  if label and label not in labels: labels.append(label)
+ for node in soup.select("meta[property='article:section']"):
+  label=node.get("content","").strip()
+  if label and label not in labels: labels.append(label)
+ return {"id":canonical_url,"url":canonical_url,"title":title,"content":content,"updated":updated,"labels":labels}
+
 def posts():
- out=[]; start=1
- for _ in range(20):
-  r=requests.get(f"{BLOG}/feeds/posts/default?alt=json&max-results=100&start-index={start}",timeout=40); r.raise_for_status()
-  es=r.json().get("feed",{}).get("entry",[])
-  for e in es:
-   url=next((x.get("href","") for x in e.get("link",[]) if x.get("rel")=="alternate"),"")
-   title=e.get("title",{}).get("$t",""); content=e.get("content",{}).get("$t","") or e.get("summary",{}).get("$t","")
-   if url.startswith("https://") and title: out.append({"id":e.get("id",{}).get("$t",url),"url":url,"title":title,"content":content,"updated":e.get("updated",{}).get("$t",""),"labels":[x.get("term","") for x in e.get("category",[])]})
-  if len(es)<100: break
-  start+=len(es)
+ urls=sitemap_urls()
+ if not urls: raise RuntimeError("No Blogger post URLs found in sitemap.xml")
+ session=requests.Session()
+ session.headers.update({"User-Agent":"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36","Accept":"text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8","Accept-Language":"bn-BD,bn;q=0.9,en-US;q=0.8"})
+ out=[]; failures=[]
+ from concurrent.futures import ThreadPoolExecutor,as_completed
+ with ThreadPoolExecutor(max_workers=6) as pool:
+  futures={pool.submit(parse_post_page,u,session):u for u in urls}
+  for future in as_completed(futures):
+   u=futures[future]
+   try:
+    p=future.result()
+    if p: out.append(p)
+   except Exception as e:
+    failures.append((u,str(e)[:180]))
+ out.sort(key=lambda p:p.get("updated",""),reverse=True)
+ print(f"Sitemap URLs: {len(urls)}; readable posts: {len(out)}; failed pages: {len(failures)}")
+ if not out:
+  detail="; ".join(f"{u}: {e}" for u,e in failures[:3])
+  raise RuntimeError("Sitemap was found but no post pages could be read. "+detail)
+ if failures: print("Unreadable sitemap pages (first 5): "+json.dumps(failures[:5],ensure_ascii=False))
  return out
 def tok(s): return set(re.findall(r"[a-z0-9\u0980-\u09ff]+",str(s).lower()))-{"the","and","for","with","এবং","করা","হবে","কি","কী","জানুন"}
 def gem(prompt):
