@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Independent trend-led HomeBDInfo Facebook image publisher; Shorts_Queue is never accessed."""
+import os,re,io,json,hashlib,xml.etree.ElementTree as ET
+from datetime import datetime,timedelta,timezone
+import requests,gspread
+from bs4 import BeautifulSoup
+from PIL import Image,ImageDraw,ImageOps
+from google.oauth2.service_account import Credentials
+import facebook_image_automation as legacy
+
+SHEET_ID=os.environ["SHEET_ID"]; CREDS=json.loads(os.environ["GOOGLE_CREDENTIALS"])
+FB_PAGE_ID=os.environ["FB_PAGE_ID"]; FB_TOKEN=os.environ["FB_PAGE_ACCESS_TOKEN"]
+TG=os.environ.get("TELEGRAM_BOT_TOKEN",""); CHAT=os.environ.get("TELEGRAM_CHAT_ID","")
+GEMINI=os.environ.get("GEMINI_API_KEY",""); MODEL=os.environ.get("IMAGE_TEXT_MODEL","gemini-3.1-flash-lite")
+BLOG="https://www.homebdinfo.com"; BD=timezone(timedelta(hours=6))
+Q="Trend_Image_Queue"; R="Trend_Image_Registry"; S="Trend_Image_State"
+QH=["Task ID","Post ID","Post Title","Post URL","Post Updated","Image Number","Image Type","Scheduled At UTC","Status","Angle","Angle Fingerprint","Content Fingerprint","Image URL","Card JSON","Caption","Image SHA256","Facebook Photo ID","Facebook Post ID","Telegram Message ID","Attempt Count","Last Error","Created At UTC","Published At UTC"]
+RH=["Task ID","Post ID","Post URL","Image Type","Angle","Angle Fingerprint","Content Fingerprint","Image SHA256","Facebook Post ID","Published At UTC","Trend Terms"]
+SH=["Key","Value"]
+def now(): return datetime.now(timezone.utc)
+def iso(x): return x.astimezone(timezone.utc).isoformat()
+def dt(x):
+ try:
+  d=datetime.fromisoformat(str(x).replace("Z","+00:00")); return d.replace(tzinfo=timezone.utc) if d.tzinfo is None else d.astimezone(timezone.utc)
+ except: return None
+def connect(): return gspread.authorize(Credentials.from_service_account_info(CREDS,scopes=["https://www.googleapis.com/auth/spreadsheets","https://www.googleapis.com/auth/drive"])).open_by_key(SHEET_ID)
+def sheet(ss,name,headers):
+ try: w=ss.worksheet(name)
+ except gspread.WorksheetNotFound: w=ss.add_worksheet(title=name,rows=2000,cols=len(headers))
+ h=w.row_values(1)
+ if not h: w.append_row(headers)
+ elif h[:len(headers)]!=headers:
+  if h==headers[:len(h)]: w.update(range_name=f"A1:{gspread.utils.rowcol_to_a1(1,len(headers))}",values=[headers])
+  else: raise RuntimeError(f"{name} header mismatch; existing data preserved")
+ return w
+def rows(w):
+ a=w.get_all_values(); return [dict(zip(a[0],x+[""]*(len(a[0])-len(x)))) for x in a[1:]] if a else []
+def upd(w,n,x):
+ w.update(range_name=f"A{n}:{gspread.utils.rowcol_to_a1(n,len(QH))}",values=[[x.get(h,"") for h in QH]],value_input_option="USER_ENTERED")
+def sha(x): return hashlib.sha256(str(x).encode()).hexdigest()
+def trends():
+ r=requests.get("https://trends.google.com/trending/rss?geo=BD",headers={"User-Agent":"Mozilla/5.0"},timeout=35); r.raise_for_status()
+ root=ET.fromstring(r.content); return [(i.findtext("title") or "").strip() for i in root.findall(".//item") if (i.findtext("title") or "").strip()][:30]
+def posts():
+ out=[]; start=1
+ for _ in range(20):
+  r=requests.get(f"{BLOG}/feeds/posts/default?alt=json&max-results=100&start-index={start}",timeout=40); r.raise_for_status()
+  es=r.json().get("feed",{}).get("entry",[])
+  for e in es:
+   url=next((x.get("href","") for x in e.get("link",[]) if x.get("rel")=="alternate"),"")
+   title=e.get("title",{}).get("$t",""); content=e.get("content",{}).get("$t","") or e.get("summary",{}).get("$t","")
+   if url.startswith("https://") and title: out.append({"id":e.get("id",{}).get("$t",url),"url":url,"title":title,"content":content,"updated":e.get("updated",{}).get("$t",""),"labels":[x.get("term","") for x in e.get("category",[])]})
+  if len(es)<100: break
+  start+=len(es)
+ return out
+def tok(s): return set(re.findall(r"[a-z0-9\u0980-\u09ff]+",str(s).lower()))-{"the","and","for","with","এবং","করা","হবে","কি","কী","জানুন"}
+def gem(prompt):
+ if not GEMINI: raise RuntimeError("GEMINI_API_KEY missing")
+ r=requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent",params={"key":GEMINI},json={"contents":[{"parts":[{"text":prompt}]}],"generationConfig":{"responseMimeType":"application/json","temperature":0.25}},timeout=100); r.raise_for_status()
+ raw=r.json()["candidates"][0]["content"]["parts"][0]["text"].strip(); raw=re.sub(r"^\x60{3}(?:json)?|\x60{3}$","",raw).strip(); return json.loads(raw)
+def choose(allposts,terms,registry):
+ used={x.get("Post ID") for x in registry}; cand=[]
+ for p in allposts:
+  ptk=tok(p["title"]+" "+" ".join(p["labels"])); matches=[t for t in terms if ptk&tok(t)]
+  if matches and p["id"] not in used: cand.append((len(matches),p,matches))
+ cand.sort(key=lambda x:x[0],reverse=True)
+ short=cand[:20]
+ if not short:return None
+ brief=[{"title":p["title"],"url":p["url"],"labels":p["labels"],"matching_trends":m} for _,p,m in short]
+ ans=gem("Home BD Info-এর বাংলাদেশি পাঠকদের জন্য চলতি ট্রেন্ডের সঙ্গে সত্যিকারের প্রাসঙ্গিক সর্বোচ্চ ১টি বিদ্যমান ব্লগ পোস্ট বাছাই করো। দুর্বল মিল হলে কিছুই বাছবে না। শুধু JSON {\"url\":\"exact listed URL\"} অথবা {\"url\":\"\"}. তালিকা:"+json.dumps(brief,ensure_ascii=False))
+ for _,p,m in short:
+  if ans.get("url")==p["url"]: return p,m
+ return None
+def assets(p):
+ soup=BeautifulSoup(p["content"],"html.parser"); imgs=[]
+ for x in soup.find_all("img"):
+  u=x.get("src") or x.get("data-src") or ""
+  if u.startswith("http") and not any(k in u.lower() for k in ("logo","avatar","icon")) and u not in imgs: imgs.append(u)
+ return re.sub(r"\s+"," ",soup.get_text(" ",strip=True))[:13000],imgs[:12]
+def plan(p,article,imgs,trend,reg):
+ prev=[x.get("Angle","") for x in reg if x.get("Post ID")==p["id"]]
+ prompt=("Home BD Info-এর এই বাংলা পোস্ট থেকে সর্বোচ্চ ৩টি আলাদা Facebook visual item নির্ধারণ করো। কনটেন্টে যতগুলো স্বতন্ত্র বিষয় আছে তার বেশি নয়। "
+ "type PHOTO_CARD হলে source_images থেকে প্রাসঙ্গিক আসল ছবি বাছবে এবং photo_index 0-based দেবে। ছবি না থাকলে INFOGRAPHIC। "
+ "প্রতিটিতে angle,heading,body(২-৩ বাক্য),caption,type,photo_index দাও। ছবির ভিতরে URL নয়। কোনো তথ্য/ফি/তারিখ উদ্ভাবন নয়। আগের angle পুনরাবৃত্তি নয়। "
+ "JSON {\"items\":[...]}. title:"+p["title"]+"\ntrend:"+str(trend)+"\narticle:"+article[:9000]+"\nsource_images:"+str(len(imgs))+"\nprevious angles:"+json.dumps(prev,ensure_ascii=False))
+ items=gem(prompt).get("items",[])[:3]; clean=[]
+ for c in items:
+  typ=str(c.get("type","INFOGRAPHIC")).upper(); idx=int(c.get("photo_index",0) or 0)
+  if typ not in ("PHOTO_CARD","INFOGRAPHIC") or typ=="PHOTO_CARD" and not (0<=idx<len(imgs)): typ="INFOGRAPHIC"
+  if all(str(c.get(k,"")).strip() for k in ("angle","heading","body")): clean.append({"type":typ,"photo_index":idx,"angle":str(c["angle"]).strip(),"heading":str(c["heading"]).strip(),"body":str(c["body"]).strip(),"caption":str(c.get("caption") or p["title"])})
+ return clean
+def photo(url):
+ r=requests.get(url,headers={"User-Agent":"Mozilla/5.0"},timeout=40); r.raise_for_status()
+ im=Image.open(io.BytesIO(r.content)).convert("RGB")
+ if im.width<500 or im.height<300: raise RuntimeError("Article photo too small")
+ return ImageOps.fit(im,(1080,1350),method=Image.Resampling.LANCZOS)
+def photo_card(c,url):
+ im=photo(url).convert("RGBA"); ov=Image.new("RGBA",im.size,(0,0,0,0)); d=ImageDraw.Draw(ov)
+ d.rectangle((0,0,1080,250),fill=(4,42,32,220)); d.rectangle((0,1000,1080,1350),fill=(4,42,32,230))
+ d.rounded_rectangle((55,45,1025,155),radius=24,fill=(248,246,237,245))
+ legacy.draw_bn(d,(90,100),"হোম বিডি ইনফো",legacy.font(38,True),(10,62,48),anchor="lm")
+ f=legacy.font(56,True); lines=legacy._wrap_bn(d,c["heading"],f,940)
+ if len(lines)>3: f=legacy.font(45,True); lines=legacy._wrap_bn(d,c["heading"],f,940)
+ y=1030
+ for line in lines[:3]: legacy.draw_bn(d,(65,y),line,f,(255,255,255)); y+=65
+ bf=legacy.font(27,True)
+ for line in legacy._wrap_bn(d,c["body"],bf,940)[:3]: legacy.draw_bn(d,(68,y+5),line,bf,(247,238,210)); y+=40
+ legacy.draw_bn(d,(540,1300),"সঠিক তথ্য, সহজ জীবন",legacy.font(27,True),(255,255,255),anchor="mm")
+ return Image.alpha_composite(im,ov).convert("RGB")
+def image(c,url):
+ return photo_card(c,url) if c["type"]=="PHOTO_CARD" else legacy.render({"heading":c["heading"],"body":c["body"]},int(sha(c["angle"])[:4],16)%4+1)
+def preview(im,row,p,c):
+ if not TG or not CHAT: raise RuntimeError("Telegram approval secrets missing")
+ b=io.BytesIO(); im.save(b,format="JPEG",quality=91,optimize=True); b.seek(0)
+ kb={"inline_keyboard":[[{"text":"✅ অনুমোদন — নির্ধারিত সময়ে","callback_data":f"TIMG_APPROVE_{row}"}],[{"text":"⚡ এখনই প্রকাশ","callback_data":f"TIMG_PUBLISHNOW_{row}"}],[{"text":"❌ বাতিল","callback_data":f"TIMG_REJECT_{row}"}]]}
+ r=requests.post(f"https://api.telegram.org/bot{TG}/sendPhoto",data={"chat_id":CHAT,"caption":f"🖼️ Home BD Info Trend Image\n{p['title']}\n{c['type']} — {c['angle']}","reply_markup":json.dumps(kb,ensure_ascii=False)},files={"photo":("homebdinfo.jpg",b,"image/jpeg")},timeout=70); r.raise_for_status()
+ if not r.json().get("ok"): raise RuntimeError(str(r.json()))
+ return str(r.json()["result"]["message_id"])
+def schedule(qrows):
+ future=[dt(x.get("Scheduled At UTC")) for x in qrows if dt(x.get("Scheduled At UTC"))]
+ t=max([now()+timedelta(minutes=30)]+[x+timedelta(hours=3) for x in future])
+ while True:
+  bd=t.astimezone(BD); m=bd.hour*60+bd.minute
+  if 570<=m<750: bd=bd.replace(hour=12,minute=45,second=0,microsecond=0)
+  elif 1110<=m<1305: bd=bd.replace(hour=21,minute=45,second=0,microsecond=0)
+  else:return bd.astimezone(timezone.utc)
+  t=bd.astimezone(timezone.utc)
+def enqueue(q,reg,p,terms,items,imgs):
+ old=rows(reg); qrows=rows(q); known={x.get("Content Fingerprint") for x in old}; afp={x.get("Angle Fingerprint") for x in old}; n=0
+ last=max([dt(x.get("Published At UTC")) for x in old if x.get("Post ID")==p["id"] and dt(x.get("Published At UTC"))] or [None],default=None)
+ if last and now()-last<timedelta(days=60): print("60-day post cooldown"); return 0
+ for i,c in enumerate(items,1):
+  a=sha(p["id"]+"|"+c["type"]+"|"+c["angle"].lower()); f=sha(p["id"]+"|"+c["type"]+"|"+c["heading"].lower()+"|"+c["body"].lower())
+  if a in afp or f in known: continue
+  u=imgs[c["photo_index"]] if c["type"]=="PHOTO_CARD" else ""; im=image(c,u)
+  b=io.BytesIO(); im.save(b,format="JPEG",quality=91,optimize=True); ih=sha(b.getvalue().hex())
+  if ih in {x.get("Image SHA256") for x in old}: continue
+  task=sha(p["id"]+"|"+a)[:22]; row={"Task ID":task,"Post ID":p["id"],"Post Title":p["title"],"Post URL":p["url"],"Post Updated":p["updated"],"Image Number":i,"Image Type":c["type"],"Scheduled At UTC":schedule(qrows).isoformat(),"Status":"PENDING_APPROVAL","Angle":c["angle"],"Angle Fingerprint":a,"Content Fingerprint":f,"Image URL":u,"Card JSON":json.dumps(c,ensure_ascii=False),"Caption":c["caption"]+"\n\n#HomeBDInfo","Image SHA256":ih,"Attempt Count":0,"Created At UTC":now().isoformat()}
+  q.append_row([row.get(h,"") for h in QH],value_input_option="USER_ENTERED"); rn=len(q.get_all_values())
+  row["Telegram Message ID"]=preview(im,rn,p,c); upd(q,rn,row); qrows.append(row); n+=1
+ return n
+def publish(q,reg):
+ for rn,x in enumerate(rows(q),2):
+  if x.get("Status") not in ("APPROVED","PUBLISH_NOW"): continue
+  due=dt(x.get("Scheduled At UTC"))
+  if x["Status"]=="APPROVED" and (not due or due>now()): continue
+  try:
+   c=json.loads(x["Card JSON"]); im=image(c,x.get("Image URL","")); b=io.BytesIO(); im.save(b,format="JPEG",quality=91,optimize=True); h=sha(b.getvalue().hex())
+   if h in {z.get("Image SHA256") for z in rows(reg)}: x["Status"]="DUPLICATE_SKIPPED"; upd(q,rn,x); return True
+   x["Status"]="PUBLISHING"; x["Attempt Count"]=str(int(x.get("Attempt Count") or 0)+1); upd(q,rn,x)
+   _,photo_id,post_id=legacy.fb_publish(im,x.get("Caption",""))
+   if x.get("Image Type")=="PHOTO_CARD": legacy.add_first_comment(post_id,x["Post URL"])
+   x.update({"Image SHA256":h,"Facebook Photo ID":photo_id,"Facebook Post ID":post_id,"Status":"PUBLISHED","Published At UTC":now().isoformat(),"Last Error":""})
+   reg.append_row([x.get("Task ID"),x.get("Post ID"),x.get("Post URL"),x.get("Image Type"),x.get("Angle"),x.get("Angle Fingerprint"),x.get("Content Fingerprint"),h,post_id,now().isoformat(),""],value_input_option="USER_ENTERED")
+  except Exception as e: x["Status"]="VERIFY_REQUIRED"; x["Last Error"]=str(e)[:900]
+  upd(q,rn,x); return True
+ return False
+def main():
+ ss=connect(); q=sheet(ss,Q,QH); reg=sheet(ss,R,RH); st=sheet(ss,S,SH)
+ if publish(q,reg): return
+ state={x["Key"]:x.get("Value","") for x in rows(st)}; last=dt(state.get("last_scan"))
+ if last and now()-last<timedelta(hours=6): print("Next trend scan is not due."); return
+ terms=trends(); ps=posts(); selected=choose(ps,terms,rows(reg))
+ if not selected:
+  print("No sufficiently relevant trend-linked post; no images created.")
+  st.update("A2:B2",[["last_scan",now().isoformat()]],value_input_option="USER_ENTERED"); return
+ p,matched=selected; soup=BeautifulSoup(p["content"],"html.parser"); article=re.sub(r"\s+"," ",soup.get_text(" ",strip=True))[:13000]
+ imgs=[]
+ for x in soup.find_all("img"):
+  u=x.get("src") or x.get("data-src") or ""
+  if u.startswith("http") and u not in imgs and not any(k in u.lower() for k in ("logo","avatar","icon")): imgs.append(u)
+ planitems=plan(p,article,imgs[:12],matched,rows(reg)); count=enqueue(q,reg,p,matched,planitems,imgs[:12])
+ st.update("A2:B2",[["last_scan",now().isoformat()]],value_input_option="USER_ENTERED")
+ print(f"Scanned {len(ps)} posts and {len(terms)} trends; selected {p['title']}; queued {count} images.")
+if __name__=="__main__": main()
