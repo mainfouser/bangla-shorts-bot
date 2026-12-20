@@ -35,7 +35,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y fonts-noto-core fonts-noto-extra
+          sudo apt-get install -y fonts-noto-core fonts-noto-extra fonts-dejavu-core
           python -m pip install --upgrade pip
           pip install gspread google-auth requests Pillow beautifulsoup4
       - name: Run independent trend image worker
