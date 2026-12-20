@@ -169,19 +169,48 @@ def latin_font(size,bold=False):
         if os.path.exists(p): return ImageFont.truetype(p,size)
     return ImageFont.load_default()
 
+def _mixed_runs(text,bengali_font,english_font):
+    """Split mixed Bengali/Latin text so each script uses a font that has its glyphs."""
+    parts=re.findall(r"[\\u0980-\\u09ff\\u200c\\u200d]+|[A-Za-z0-9][A-Za-z0-9._+/#%:-]*|\\s+|.",str(text or ""),re.UNICODE)
+    out=[]
+    for part in parts:
+        if not part: continue
+        use_latin=bool(re.search(r"[A-Za-z0-9]",part)) and not re.search(r"[\\u0980-\\u09ff]",part)
+        f=english_font if use_latin else bengali_font
+        out.append((part,f))
+    return out
+
+def _mixed_width(draw,text,bengali_font,english_font):
+    total=0
+    for part,f in _mixed_runs(text,bengali_font,english_font):
+        try: total+=draw.textlength(part,font=f,direction="ltr",language="bn" if f==bengali_font else "en")
+        except Exception: total+=draw.textlength(part,font=f)
+    return total
+
 def draw_bn(draw,xy,txt,f,fill,anchor=None):
-    try: draw.text(xy,txt,font=f,fill=fill,anchor=anchor,direction="ltr",language="bn")
-    except Exception: draw.text(xy,txt,font=f,fill=fill,anchor=anchor)
+    """Draw Bengali and embedded English/numbers with script-appropriate fonts."""
+    ef=latin_font(f.size, getattr(f,"weight",0)>=600)
+    runs=_mixed_runs(txt,f,ef)
+    total=_mixed_width(draw,txt,f,ef)
+    x,y=xy
+    vertical="m" if anchor and anchor.endswith("m") else ("d" if anchor and anchor.endswith("d") else "a")
+    if anchor and anchor.startswith("m"): x-=total/2
+    elif anchor and anchor.startswith("r"): x-=total
+    run_anchor="l"+vertical if vertical!="a" else None
+    for part,rf in runs:
+        try: draw.text((int(round(x)),y),part,font=rf,fill=fill,anchor=run_anchor,direction="ltr",language="bn" if rf==f else "en")
+        except Exception:
+            draw.text((int(round(x)),y),part,font=rf,fill=fill,anchor=run_anchor)
+        try: x+=draw.textlength(part,font=rf,direction="ltr",language="bn" if rf==f else "en")
+        except Exception: x+=draw.textlength(part,font=rf)
 
 def _wrap_bn(draw,text,f,max_width):
+    ef=latin_font(f.size, getattr(f,"weight",0)>=600)
     words=str(text or "").split()
     lines=[]; current=""
     for word in words:
         trial=(current+" "+word).strip()
-        try:
-            width=draw.textbbox((0,0),trial,font=f,direction="ltr",language="bn")[2]
-        except Exception:
-            width=draw.textbbox((0,0),trial,font=f)[2]
+        width=_mixed_width(draw,trial,f,ef)
         if width>max_width and current:
             lines.append(current); current=word
         else:
