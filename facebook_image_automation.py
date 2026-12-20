@@ -171,11 +171,11 @@ def latin_font(size,bold=False):
 
 def _mixed_runs(text,bengali_font,english_font):
     """Split mixed Bengali/Latin text so each script uses a font that has its glyphs."""
-    parts=re.findall(r"[\\u0980-\\u09ff\\u200c\\u200d]+|[A-Za-z0-9][A-Za-z0-9._+/#%:-]*|\\s+|.",str(text or ""),re.UNICODE)
+    parts=re.findall(r"[\u0980-\u09ff\u200c\u200d]+|[A-Za-z0-9][A-Za-z0-9._+/#%:-]*|\s+|.",str(text or ""),re.UNICODE)
     out=[]
     for part in parts:
         if not part: continue
-        use_latin=bool(re.search(r"[A-Za-z0-9]",part)) and not re.search(r"[\\u0980-\\u09ff]",part)
+        use_latin=bool(re.search(r"[A-Za-z0-9]",part)) and not re.search(r"[\u0980-\u09ff]",part)
         f=english_font if use_latin else bengali_font
         out.append((part,f))
     return out
