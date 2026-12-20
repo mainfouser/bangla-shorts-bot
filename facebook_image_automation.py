@@ -189,7 +189,7 @@ def _mixed_width(draw,text,bengali_font,english_font):
 
 def draw_bn(draw,xy,txt,f,fill,anchor=None):
     """Draw Bengali and embedded English/numbers with script-appropriate fonts."""
-    ef=latin_font(f.size, getattr(f,"weight",0)>=600)
+    ef=latin_font(f.size, "bold" in str(getattr(f,"path","")).lower() or "semibold" in str(getattr(f,"path","")).lower())
     runs=_mixed_runs(txt,f,ef)
     total=_mixed_width(draw,txt,f,ef)
     x,y=xy
