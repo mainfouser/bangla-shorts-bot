@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Independent trend-led HomeBDInfo Facebook image publisher; Shorts_Queue is never accessed."""
-import os,re,io,json,hashlib,xml.etree.ElementTree as ET
+import os,re,io,json,hashlib,xml.etree.ElementTree as ET,time
 from datetime import datetime,timedelta,timezone
 import requests,gspread
 from bs4 import BeautifulSoup
@@ -134,8 +134,31 @@ def posts():
 def tok(s): return set(re.findall(r"[a-z0-9\u0980-\u09ff]+",str(s).lower()))-{"the","and","for","with","এবং","করা","হবে","কি","কী","জানুন"}
 def gem(prompt):
  if not GEMINI: raise RuntimeError("GEMINI_API_KEY missing")
- r=requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent",params={"key":GEMINI},json={"contents":[{"parts":[{"text":prompt}]}],"generationConfig":{"responseMimeType":"application/json","temperature":0.25}},timeout=100); r.raise_for_status()
- raw=r.json()["candidates"][0]["content"]["parts"][0]["text"].strip(); raw=re.sub(r"^\x60{3}(?:json)?|\x60{3}$","",raw).strip(); return json.loads(raw)
+ url=f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent"
+ payload={"contents":[{"parts":[{"text":prompt}]}],"generationConfig":{"responseMimeType":"application/json","temperature":0.25}}
+ retry_status={408,429,500,502,503,504}; last_error=None
+ for attempt in range(5):
+  try:
+   r=requests.post(url,params={"key":GEMINI},json=payload,timeout=100)
+   if r.status_code in retry_status:
+    last_error=f"Gemini temporary HTTP {r.status_code}: {r.text[:500]}"
+    if attempt<4:
+     wait=min(45,2**(attempt+1))
+     try: wait=max(wait,int(r.headers.get("Retry-After","0")))
+     except (TypeError,ValueError): pass
+     print(f"Gemini temporarily unavailable (HTTP {r.status_code}); retry {attempt+1}/4 in {wait}s.")
+     time.sleep(wait); continue
+    raise RuntimeError(last_error)
+   r.raise_for_status()
+   raw=r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+   raw=re.sub(r"^\x60{3}(?:json)?|\x60{3}$","",raw).strip()
+   return json.loads(raw)
+  except (requests.Timeout,requests.ConnectionError) as e:
+   last_error=f"Gemini network error: {e}"
+   if attempt<4:
+    wait=min(45,2**(attempt+1)); print(f"{last_error}; retry {attempt+1}/4 in {wait}s."); time.sleep(wait); continue
+   raise RuntimeError(last_error) from e
+ raise RuntimeError(last_error or "Gemini request failed")
 def choose_manual(allposts,topic,registry,queue=None):
  topic=str(topic or "").strip()
  if not topic:
